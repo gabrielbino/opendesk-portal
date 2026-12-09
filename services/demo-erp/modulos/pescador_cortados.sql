@@ -34,7 +34,7 @@ SELECT d.du,
 FROM erp_pescador_cortados_dias d
 CROSS JOIN (SELECT DATE_SUB(CURDATE(), INTERVAL GREATEST(WEEKDAY(CURDATE()) - 4, 0) DAY) AS ref) r;
 
--- ─────────── Políticas comerciais (POCOM) ───────────
+-- ─────────── Políticas comerciais ───────────
 CREATE TABLE erp_pescador_cortados_politicas (
   id_polcom INT PRIMARY KEY,
   cod_polcom VARCHAR(60) NOT NULL,

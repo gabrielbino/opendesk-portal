@@ -1,8 +1,0 @@
-node_modules/
-.wpp_auth/
-.painel-tmp/
-painel_output.png
-painel_*.json
-painel_*.png
-.env
-*.log

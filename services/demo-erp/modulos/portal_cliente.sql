@@ -3,13 +3,13 @@ SET NAMES utf8mb4;
 -- Módulo PORTAL DO CLIENTE — ERP sintético (banco demo_erp).
 --
 -- Espelha, em miniatura, o que as consultas do portal externo leem no ERP de verdade:
---   erp_portal_cliente_clientes  ≈ V_CLIEN  (cadastro: CNPJ, pagador, e-mail, endereço)
---   erp_portal_cliente_estab     ≈ ESTAB    (o emitente: OpenDesk Distribuidora Demo, SC e RS)
---   erp_portal_cliente_agentes   ≈ AGCOB    (agentes de cobrança: BB, Sicredi, BB c/ cessão a FIDC, Itaú)
---   erp_portal_cliente_titulos   ≈ CTREC    (títulos: a vencer, vencidos, pagos e sem boleto)
---   erp_portal_cliente_notas     ≈ NFSCB    (notas de saída: emitidas, cancelada, sem XML, ORC, em aberto)
+--   erp_portal_cliente_clientes  (cadastro: CNPJ, pagador, e-mail, endereço)
+--   erp_portal_cliente_estab  (o emitente: OpenDesk Distribuidora Demo, SC e RS)
+--   erp_portal_cliente_agentes  (agentes de cobrança: BB, Sicredi, BB c/ cessão a FIDC, Itaú)
+--   erp_portal_cliente_titulos  (títulos: a vencer, vencidos, pagos e sem boleto)
+--   erp_portal_cliente_notas  (notas de saída: emitidas, cancelada, sem XML, ORC, em aberto)
 --   erp_portal_cliente_nota_itens           (itens, com produtos de erp_produtos)
---   erp_portal_cliente_nf_xml    ≈ FS_NFXML (XML nfeProc fictício, homologação = SEM VALOR FISCAL)
+--   erp_portal_cliente_nf_xml  (XML nfeProc fictício, homologação = SEM VALOR FISCAL)
 --
 -- Tudo fictício: CNPJs com raiz 9 e DV válido, endereços inventados, e-mails @opendesk.local.
 -- Os dígitos verificadores são calculados aqui mesmo:
@@ -56,7 +56,7 @@ INSERT INTO erp_portal_cliente_estab VALUES
  (2, 'OpenDesk Distribuidora Demo Ltda', 'OpenDesk Distribuidora Demo', '91234567000269', '0969999990',
   'Avenida dos Ipês Demo', '500', 'Pavilhão B', 'Polo Logístico Demo', 'Canoas', 4304606, 'RS', '43', '92000000', '48999990200');
 
--- ─── Cadastro de clientes (V_CLIEN) ──────────────────────────────────────────
+-- ─── Cadastro de clientes ──────────────────────────────────────────
 -- Grupo "Bem Estar": pagador 50101 paga a si e a duas filiais (+ uma filial INATIVA, que a view
 -- não traz). É o grupo da conta de demonstração cliente@opendesk.local.
 -- "Vida Plena" (RS) e "Saúde Total" (SC) são outros pagadores — servem para conferir o isolamento.
@@ -102,7 +102,7 @@ INSERT INTO erp_portal_cliente_clientes VALUES
  (50301, 50301, '94567812000167', 'J', 'Farmácia Saúde Total Ltda', 'Farmácia Saúde Total', 'saudetotal@opendesk.local',
   14, 2, '259999301', 'AL-0301/2026', 'Rua Coronel Demo', '33', 'Kobrasol', 'São José', 4216602, 'SC', '88102000', '48999990131', 1, 1);
 
--- ─── Agentes de cobrança (AGCOB) ─────────────────────────────────────────────
+-- ─── Agentes de cobrança ─────────────────────────────────────────────
 CREATE TABLE erp_portal_cliente_agentes (
   cod_agente INT PRIMARY KEY,
   cod_banco INT NOT NULL,
@@ -133,7 +133,7 @@ INSERT INTO erp_portal_cliente_agentes VALUES
  (4, 341, '0457',   '23456-7', '109', NULL, NULL, NULL, NULL, 'N', 0, NULL, NULL,
   'ATÉ O VENCIMENTO PAGUE PREFERENCIALMENTE NO ITAÚ', 'BOLETO DE DEMONSTRAÇÃO - DADOS FICTÍCIOS', NULL, NULL);
 
--- ─── Notas fiscais de saída (NFSCB) ──────────────────────────────────────────
+-- ─── Notas fiscais de saída ──────────────────────────────────────────
 CREATE TABLE erp_portal_cliente_notas (
   id INT AUTO_INCREMENT PRIMARY KEY,
   cod_estabe INT NOT NULL,
@@ -146,7 +146,7 @@ CREATE TABLE erp_portal_cliente_notas (
   vlr_total DECIMAL(14,2) NOT NULL DEFAULT 0,
   qtd_volumes INT NOT NULL DEFAULT 0,
   status CHAR(1) NOT NULL,             -- F fechada · C cancelada · A em aberto
-  tem_xml TINYINT(1) NOT NULL,         -- usado só na geração; a consulta lê o FS_NFXML
+  tem_xml TINYINT(1) NOT NULL,         -- usado só na geração; a consulta lê o tabela de XML autorizado
   cod_pedido INT NOT NULL,
   cnf CHAR(8) NULL,
   chave_base CHAR(43) NULL,
@@ -263,7 +263,7 @@ JOIN (
 SET nt.chv_acesso = CONCAT(nt.chave_base, IF(MOD(s.soma, 11) < 2, 0, 11 - MOD(s.soma, 11))),
     nt.num_protocolo = CONCAT(LEFT(nt.chave_base, 2), '2', DATE_FORMAT(nt.dat_emissao, '%y'), LPAD(MOD(nt.num_nota * 104729, 10000000000), 10, '0'));
 
--- ─── Títulos (CTREC): 1 a 3 parcelas por nota emitida ───────────────────────
+-- ─── Títulos: 1 a 3 parcelas por nota emitida ───────────────────────
 CREATE TABLE erp_portal_cliente_titulos (
   cod_documento INT PRIMARY KEY,
   cod_estabe INT NOT NULL,
@@ -433,7 +433,7 @@ SET t.cod_barra = CONCAT(LEFT(t.barra_base, 4),
 -- Sem registro no banco: sem nosso número nem código de barras.
 UPDATE erp_portal_cliente_titulos SET num_bloqueto = NULL, dgv_bloqueto = NULL, campo_livre = NULL WHERE registrado = 0;
 
--- ─── XML autorizado (FS_NFXML) ───────────────────────────────────────────────
+-- ─── XML autorizado ───────────────────────────────────────────────
 CREATE TABLE erp_portal_cliente_nf_xml (
   chv_acesso CHAR(44) PRIMARY KEY,
   xml MEDIUMTEXT NOT NULL

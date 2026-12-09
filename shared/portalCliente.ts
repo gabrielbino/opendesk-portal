@@ -11,7 +11,7 @@
  *
  * **Quem acessa é o CLIENTE PAGADOR** (decisão do negócio, nov/2026): o primeiro acesso é com o CNPJ
  * do pagador e o e-mail do cadastro DELE, e a conta passa a ver todas as lojas que ele paga
- * (`Cod_CliPag` da `V_CLIEN`). O e-mail de uma filial não dá acesso.
+ * (`Cod_CliPag` do cadastro de clientes). O e-mail de uma filial não dá acesso.
  */
 
 import { normalizarEmail } from "./cadastroVerificacao";
@@ -200,7 +200,7 @@ function coluna(linha: Record<string, unknown>, nomes: string[]): unknown {
 
 /**
  * Lê uma linha da 1052 (ou da consulta das lojas do pagador, que devolve as mesmas colunas). Os
- * nomes DIFEREM da `V_CLIEN` (`"CPF/CNPJ"` com barra, `Id_Politica`) — daqui para dentro o código
+ * nomes DIFEREM das do cadastro de clientes (`"CPF/CNPJ"` com barra, `Id_Politica`) — daqui para dentro o código
  * fala `cnpj`/`idPolitica`. Sem CNPJ não há linha.
  */
 export function lerCadastroCliente(linha: Record<string, unknown>): CadastroCliente | null {
@@ -247,7 +247,7 @@ export function emailConfereComCadastro(cadastro: CadastroCliente, email: string
 /**
  * As lojas pagas por `codPagador`, lidas da consulta `portal_cliente_lojas_pagador`.
  *
- * - **Sem repetição de CNPJ**: a `V_CLIEN` devolve o mesmo cliente em mais de uma linha (357 CNPJs
+ * - **Sem repetição de CNPJ**: o cadastro de clientes devolve o mesmo cliente em mais de uma linha (357 CNPJs
  *   repetidos, medido em nov/2026), e a lista de lojas não pode mostrar a mesma loja duas vezes.
  * - **Só as que ele paga de fato** (`Cod_CliPag` igual): a consulta já filtra, e conferir de novo
  *   aqui é o que impede uma consulta trocada de pôr a loja de outro pagador na conta.

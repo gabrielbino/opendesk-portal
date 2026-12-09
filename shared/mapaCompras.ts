@@ -35,7 +35,7 @@ export interface ProdutoMapa {
   dataUltEntrada: DiaIso | null;
   /** Disponível − quarentena. */
   estoque: number;
-  /** Pedido de compra em aberto no cadastro (`PRXES.Qtd_Transi`) — inclui o que já foi faturado. */
+  /** Pedido de compra em aberto no cadastro — inclui o que já foi faturado. */
   pedidoCompra: number;
   /** Nota de compra já emitida pelo fornecedor e ainda não recebida. */
   emTransito: number;

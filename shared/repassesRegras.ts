@@ -94,7 +94,7 @@ export const GRUPOS_PRODUTO = [{ valor: "FRALDAS", rotulo: "Linhas de fraldas" }
 export type GrupoProduto = (typeof GRUPOS_PRODUTO)[number]["valor"];
 const VALORES_GRUPO = GRUPOS_PRODUTO.map((g) => g.valor) as [GrupoProduto, ...GrupoProduto[]];
 
-/** Fabricante citado pelo nome no contrato, com os códigos (`PRODU.Cod_Fabricante`) que o ERP usa. */
+/** Fabricante citado pelo nome no contrato, com os códigos (`Cod_Fabricante`) que o ERP usa. */
 export const fabricanteSchema = z.object({
   nome: z.string().trim().min(1).max(120),
   codigos: z.array(z.number().int().positive()).min(1).max(20),
@@ -299,7 +299,7 @@ export interface ItemCompra {
   valor: number;
   /** Valor devolvido deste item no período (abate se o contrato manda). */
   devolucao: number;
-  /** Nome da política comercial do item (`POCOM`), ou null. */
+  /** Nome da política comercial do item, ou null. */
   politica: string | null;
   classe: ClasseProduto | null;
   codFabricante: number | null;

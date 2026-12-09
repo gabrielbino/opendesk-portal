@@ -5,7 +5,7 @@
  * abas. Assim cada carga pede à consulta 15 uma política (longe do teto de 90 s da API, que duas
  * juntas já ameaçavam), e a tela nunca mistura dado novo de uma com dado velho de outra.
  *
- * Política nova = 1 linha aqui (o id é o `Id_PolCom` da POCOM, o mesmo dos Pedidos Cortados).
+ * Política nova = 1 linha aqui (o id é o `Id_PolCom`, o mesmo dos Pedidos Cortados).
  * Testado em `server/pescadorPoliticas.test.ts`.
  */
 import { assinaturaPoliticas, idsDePoliticas } from "./pescadorPedidosCarga";

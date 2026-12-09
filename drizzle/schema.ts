@@ -3690,7 +3690,7 @@ export const comercialCorteMonitor = mysqlTable("comercial_corte_monitor", {
   id: int("id").autoincrement().primaryKey(),
   nome: varchar("nome", { length: 80 }).notNull(),
   ativo: boolean("ativo").default(true).notNull(),
-  /** Ids das políticas (`Id_PolCom` da POCOM). */
+  /** Ids das políticas (`Id_PolCom`). */
   politicaIds: json("politicaIds").$type<number[]>().notNull(),
   /** "REJEITADO TOTAL" | "PARCIAL". */
   tipos: json("tipos").$type<string[]>().notNull(),

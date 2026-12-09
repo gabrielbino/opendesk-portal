@@ -133,7 +133,7 @@ describe("quem pode pedir acesso", () => {
 describe("lojas do cliente pagador", () => {
   const filial = cadastro({ cnpj: CNPJ_FILIAL, codCliente: 60001, emails: ["filial@exemplo.com.br"] });
 
-  it("tira o CNPJ repetido (a V_CLIEN devolve o mesmo cliente em mais de uma linha)", () => {
+  it("tira o CNPJ repetido (o cadastro de clientes devolve o mesmo cliente em mais de uma linha)", () => {
     expect(lojasDoPagador([cadastro(), filial, filial], 51637).map((l) => l.cnpj)).toEqual([CNPJ, CNPJ_FILIAL]);
   });
 

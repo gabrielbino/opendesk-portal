@@ -1570,7 +1570,7 @@ export async function fetchPedidosCortados(params: { cnpj: string; dataIni: DiaI
 /**
  * Pedidos com corte de TODOS os clientes nas políticas pedidas (chave
  * `pedidos_cortados_politica`) — a fonte do monitoramento por política. É a 1043 com o filtro de
- * CNPJ trocado por `idPolCom` (ids da POCOM, "88371, 88372" — o mesmo parâmetro e o mesmo
+ * CNPJ trocado por `idPolCom` (ids, "88371, 88372" — o mesmo parâmetro e o mesmo
  * `IN (:idPolCom)` da `pescador_pedidos`), as mesmas colunas e mais `ID_POLCOM_PEDIDO`: o id da
  * política do cabeçalho, que identifica o item rejeitado sem política (id 0). O pedido entra
  * inteiro quando qualquer item, ou o cabeçalho, é de uma das políticas.
@@ -1596,7 +1596,7 @@ export interface PoliticaComercial {
 }
 
 /**
- * Políticas comerciais do ERP (chave `politicas_comerciais`, tabela POCOM) — a lista de onde se
+ * Políticas comerciais do ERP (chave `politicas_comerciais`) — a lista de onde se
  * escolhe o que monitorar. Identificada pelo ID (`ID_POLCOM`); o código (`POLITICA`, o mesmo que a
  * 1043 mostra) e a descrição são o que o operador reconhece.
  */
@@ -1829,7 +1829,7 @@ export async function fetchProdutosERP(nomes: ReadonlyMap<number, string>): Prom
 /* ───── Portal do Cliente (codigoQuery 1052, chave "portal_cliente_cadastro") ───── */
 
 /**
- * Cadastro de UM cliente pelo CNPJ, sobre a `V_CLIEN` do ERP — a mesma view que o e-commerce usa
+ * Cadastro de UM cliente pelo CNPJ, sobre o cadastro de clientes do ERP — a mesma view que o e-commerce usa
  * para validar o login de lá. A view só traz cliente ATIVO (testado em out/2026 com clientes
  * bloqueados), então "não veio" = não é cliente ativo. Parâmetro texto, 14 dígitos sem pontuação.
  *
@@ -1847,8 +1847,8 @@ export async function fetchPortalClienteCadastro(cnpj: string): Promise<Cadastro
 }
 
 /**
- * Tudo o que o BOLETO em PDF imprime, de UM título (`portal_cliente_boleto`): o título (`CTREC`), o
- * agente de cobrança (`AGCOB`), o estabelecimento (`ESTAB`) e o pagador (`V_CLIEN`). A consulta
+ * Tudo o que o BOLETO em PDF imprime, de UM título (`portal_cliente_boleto`): o título a receber, o
+ * agente de cobrança, o estabelecimento e o pagador (cadastro do cliente). A consulta
  * filtra pelo CNPJ também — título de outra loja volta vazio (conferido). A leitura mora em
  * `lerDadosBoleto` (shared/portalClienteBoleto.ts).
  */
@@ -1866,7 +1866,7 @@ export async function fetchPortalClienteBoleto(params: { cnpj: string; codDocume
 }
 
 /**
- * Lojas PAGAS por um cliente pagador (`portal_cliente_lojas_pagador`, `V_CLIEN` filtrada por
+ * Lojas PAGAS por um cliente pagador (`portal_cliente_lojas_pagador`, cadastro de clientes filtrado por
  * `Cod_CliPag`). Mesmas colunas da 1052, lidas pela mesma `lerCadastroCliente`; a limpeza (CNPJ
  * repetido, pessoa física, pagador diferente) fica em `lojasDoPagador`. Medido em nov/2026: o maior
  * grupo tem 1.220 lojas.
@@ -1883,7 +1883,7 @@ export async function fetchPortalClienteLojasPagador(codPagador: number): Promis
 
 /**
  * Títulos (contas a receber) de UM cliente: em aberto + os dos últimos 12 meses
- * (`portal_cliente_titulos`/1053, sobre a `CTREC`). Parâmetro `cnpj` com 14 dígitos; a consulta
+ * (`portal_cliente_titulos`/1053, sobre os títulos a receber). Parâmetro `cnpj` com 14 dígitos; a consulta
  * filtra pelo CNPJ por conta própria — é a segunda camada atrás do `lojaProcedure`.
  */
 export async function fetchPortalClienteTitulos(cnpj: string): Promise<Titulo[]> {

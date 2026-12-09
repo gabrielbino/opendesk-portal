@@ -26,7 +26,7 @@
   },
   {
     "chave": "politicas_comerciais",
-    "descricao": "Comercial - políticas comerciais (POCOM): ID_POLCOM, POLITICA, DESCRICAO.",
+    "descricao": "Comercial - políticas comerciais: ID_POLCOM, POLITICA, DESCRICAO.",
     "sql_text": "SELECT id_polcom AS ID_POLCOM, cod_polcom AS POLITICA, descricao AS DESCRICAO\nFROM erp_pescador_cortados_politicas\nORDER BY cod_polcom"
   }
 ]

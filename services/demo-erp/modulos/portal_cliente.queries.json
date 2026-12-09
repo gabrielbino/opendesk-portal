@@ -1,7 +1,7 @@
 [
   {
     "chave": "portal_cliente_cadastro",
-    "descricao": "Portal do Cliente (1052): cadastro de UM cliente ATIVO pelo CNPJ (parâmetro cnpj, 14 dígitos). Colunas como a V_CLIEN.",
+    "descricao": "Portal do Cliente (1052): cadastro de UM cliente ATIVO pelo CNPJ (parâmetro cnpj, 14 dígitos). Colunas como as do cadastro de clientes.",
     "sql_text": "SELECT c.cnpj AS `CPF/CNPJ`, c.cod_cliente AS Cod_Cliente, c.cod_clipag AS Cod_CliPag, c.email AS Email, c.cod_vendedor AS Cod_Vendedor, c.id_politica AS Id_Politica, c.razao_social AS Razao_Social, c.fantasia AS Fantasia, c.pessoa AS Pessoa FROM erp_portal_cliente_clientes c WHERE c.ativo = 1 AND c.cnpj = :cnpj"
   },
   {
@@ -11,12 +11,12 @@
   },
   {
     "chave": "portal_cliente_titulos",
-    "descricao": "Portal do Cliente (1053): títulos (CTREC) de UM cliente pelo CNPJ — em aberto (a vencer e vencidos) + os quitados dos últimos 12 meses. O portal mostra só os a pagar.",
+    "descricao": "Portal do Cliente (1053): títulos de UM cliente pelo CNPJ — em aberto (a vencer e vencidos) + os quitados dos últimos 12 meses. O portal mostra só os a pagar.",
     "sql_text": "SELECT t.cod_documento AS Cod_Documento, t.cod_estabe AS Cod_Estabe, t.num_documento AS Num_Documento, t.par_documento AS Par_Documento, t.status AS Status, DATE_FORMAT(t.dat_emissao, '%Y-%m-%d') AS Dat_Emissao, DATE_FORMAT(t.dat_vencimento, '%Y-%m-%d') AS Dat_Vencimento, t.vlr_documento AS Vlr_Documento, t.vlr_saldo AS Vlr_Saldo, t.cod_barra AS Cod_Barra, t.ser_nforigem AS Ser_NfOrigem, t.num_nforigem AS Num_NfOrigem FROM erp_portal_cliente_titulos t JOIN erp_portal_cliente_clientes c ON c.cod_cliente = t.cod_cliente WHERE c.cnpj = :cnpj AND (t.status = 'A' OR t.dat_vencimento >= CURDATE() - INTERVAL 12 MONTH) ORDER BY t.dat_vencimento, t.cod_documento"
   },
   {
     "chave": "portal_cliente_boleto",
-    "descricao": "Portal do Cliente: tudo o que o boleto em PDF imprime de UM título (parâmetros cnpj e cod_documento) — título (CTREC), agente de cobrança (AGCOB), estabelecimento (ESTAB) e pagador (V_CLIEN).",
+    "descricao": "Portal do Cliente: tudo o que o boleto em PDF imprime de UM título (parâmetros cnpj e cod_documento) — título, agente de cobrança, estabelecimento e pagador.",
     "sql_text": "SELECT t.cod_documento AS Cod_Documento, t.tip_documento AS Tip_Documento, t.num_documento AS Num_Documento, t.par_documento AS Par_Documento, t.status AS Status, DATE_FORMAT(t.dat_emissao, '%Y-%m-%d') AS Dat_Emissao, DATE_FORMAT(t.dat_vencimento, '%Y-%m-%d') AS Dat_Vencimento, t.vlr_documento AS Vlr_Documento, t.per_juros AS Per_Juros, t.per_mulatrpag AS Per_MulAtrPag, t.cod_barra AS Cod_Barra, t.num_bloqueto AS Num_Bloqueto, t.dgv_bloqueto AS Dgv_Bloqueto, t.ser_nforigem AS Ser_NfOrigem, t.num_nforigem AS Num_NfOrigem, t.cod_pedido AS Cod_Pedido, t.cod_vendedor AS Cod_Vendedor, a.cod_banco AS Cod_Banco, a.agencia AS Cod_Agencia, a.conta AS Num_Conta, a.carteira AS Cod_Carteira, a.aceite AS Cod_Aceite, a.flg_cedente AS Flg_Cedente, a.des_cedente AS Des_Cedente, a.cgc_cedente AS Cgc_Cpf_Cedente, a.blq_msg1 AS Blq_Msg1, a.blq_obs1 AS Blq_Obs1, a.blq_obs2 AS Blq_Obs2, a.blq_obs3 AS Blq_Obs3, NULL AS Blq_Obs4, NULL AS Blq_Obs5, e.razao AS Estab_Razao, e.cnpj AS Estab_Cnpj, e.endereco AS Estab_Endereco, e.numero AS Estab_Numero, e.bairro AS Estab_Bairro, e.cidade AS Estab_Cidade, e.uf AS Estab_Uf, e.cep AS Estab_Cep, c.cod_cliente AS Cod_Cliente, c.razao_social AS Razao_Social, c.cnpj AS `CPF/CNPJ`, CONCAT(c.endereco, ', ', c.numero) AS Endereco, c.bairro AS Des_Bairro, c.cidade AS Des_Cidade, c.uf AS Cod_Estado, c.cep AS Cep FROM erp_portal_cliente_titulos t JOIN erp_portal_cliente_clientes c ON c.cod_cliente = t.cod_cliente JOIN erp_portal_cliente_agentes a ON a.cod_agente = t.cod_agente JOIN erp_portal_cliente_estab e ON e.cod_estabe = t.cod_estabe WHERE c.cnpj = :cnpj AND t.cod_documento = :cod_documento"
   },
   {

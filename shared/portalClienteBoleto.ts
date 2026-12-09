@@ -1,16 +1,16 @@
 /**
  * BOLETO EM PDF do Portal do Cliente — regras puras (nov/2026).
  *
- * O ERP não guarda o PDF do boleto (`CTREC.Des_PdfInfBolet` vazio em 100%), mas guarda tudo o que
+ * O ERP não guarda o PDF do boleto (`Des_PdfInfBolet` vazio em 100%), mas guarda tudo o que
  * ele imprime, e a consulta `portal_cliente_boleto` traz numa linha só:
  *
  * | Campo do boleto | Origem no ERP |
  * |---|---|
- * | código de barras, nosso número, valor, datas, NF, pedido, vendedor | `CTREC` (o título) |
- * | juros por dia e multa | `CTREC.Per_Juros` / `Per_MulAtrPag` × valor do documento |
- * | beneficiário, agência/conta, carteira, aceite, local de pagamento, instruções fixas | `AGCOB` (agente de cobrança, por `CTREC.Cod_Agente`) |
- * | sacador/avalista | `ESTAB` do título — só quando o agente cobra em nome de OUTRO (`Flg_Cedente`, ex.: o FIDC) |
- * | pagador e endereço | `V_CLIEN` |
+ * | código de barras, nosso número, valor, datas, NF, pedido, vendedor | o título a receber |
+ * | juros por dia e multa | `Per_Juros` / `Per_MulAtrPag` × valor do documento |
+ * | beneficiário, agência/conta, carteira, aceite, local de pagamento, instruções fixas | agente de cobrança (por `Cod_Agente`) |
+ * | sacador/avalista | estabelecimento do título — só quando o agente cobra em nome de OUTRO (`Flg_Cedente`, ex.: o FIDC) |
+ * | pagador e endereço | cadastro do cliente |
  *
  * Conferido campo a campo contra dois boletos que o próprio ERP gerou: título 5277648 (pedido
  * 8919555, FIDC Mercantil, Banco do Brasil) e título 5208856 (pedido 8825270, Sicredi, sem cessão).

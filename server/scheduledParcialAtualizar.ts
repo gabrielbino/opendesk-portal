@@ -8,7 +8,7 @@ import { getEnviosHabilitados, solicitarAtualizacao } from "./parcialControlPlan
  * Scheduled handler: recálculo PERIÓDICO dos dados do Envio de Parcial (médias/RCAs/previews) a
  * partir da base, SEM enviar no WhatsApp. É o MESMO caminho do botão "Atualizar", disparado pelo cron.
  *
- * ⚠️ O portal NÃO consulta o SQL Server (só o bot na .206 alcança o DMD) — diferente dos outros
+ * ⚠️ O portal NÃO consulta o banco do ERP (só o bot, na rede interna, alcança) — diferente dos outros
  * painéis, cujo cron sincroniza no próprio portal. Aqui o endpoint só MARCA cada envio habilitado com
  * `forcarAtualizacao` (flag em memória); o bot, no próximo heartbeat (~3s), roda o `apenasAtualizar` e
  * republica médias/RCAs/previews (sem enviar). Mantém os RCAs frescos entre os envios agendados.

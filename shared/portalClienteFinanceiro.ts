@@ -1,8 +1,8 @@
 /**
  * Regras puras dos painéis BOLETOS e NOTAS FISCAIS do Portal do Cliente (out/2026).
  *
- * Fontes (docs/portal-externo.md, seção 9b): `portal_cliente_titulos`/1053 (tabela `CTREC`),
- * `portal_cliente_notas`/1054 (`NFSCB` + `FS_NFXML`) e `portal_cliente_xml`/1055.
+ * Fontes (docs/portal-externo.md, seção 9b): `portal_cliente_titulos`/1053 (tabela de títulos a receber),
+ * `portal_cliente_notas`/1054 (notas de saída + XML autorizado) e `portal_cliente_xml`/1055.
  *
  * O ERP NÃO guarda a linha digitável nem o PDF do boleto — guarda o código de barras, e a linha sai
  * dele pela conta da Febraban (`linhaDigitavel`). Também não guarda a DANFE; o XML autorizado, sim.
@@ -199,7 +199,7 @@ export function lerNota(l: Record<string, unknown>): Nota | null {
 }
 
 /**
- * Situação da nota no ERP (`NFSCB.Status`), conferida no banco e nas telas do ERP (nov/2026):
+ * Situação da nota no ERP (campo `Status` da nota), conferida no banco e nas telas do ERP (nov/2026):
  * - `F` fechada — nota emitida e autorizada;
  * - `C` cancelada — DOIS casos que o status não separa: autorizada e depois cancelada na Sefaz
  *   (série normal, retorno 101/135, COM XML) e nunca autorizada (série "ORC", rejeição, SEM XML);
@@ -243,7 +243,7 @@ export function statusPermiteDocumentos(status: string | null): boolean {
 
 /**
  * Quanto para trás o portal mostra notas e oferece o XML: **60 dias** (decisão do negócio, nov/2026).
- * O ERP guarda o XML por 365 (`PARAM.QtdDiaPerXmlNfs`), então o limite é do portal, não do arquivo —
+ * O ERP guarda o XML por 365, então o limite é do portal, não do arquivo —
  * nota mais antiga se pede ao financeiro.
  */
 export const JANELA_NOTAS_DIAS = 60;

@@ -79,6 +79,9 @@ cd connector/monitor-wa-gateway && npm install && npm start
 cd connector/monitor-arquivos && npm install && npm start
 ```
 
+> O agente do **Envio de Parcial** (que lê o banco do ERP direto e publica no WhatsApp) não faz parte
+> deste repositório: a tela funciona e mostra o agente como desconectado.
+
 ## 💻 Desenvolvimento local (hot reload)
 
 ```bash

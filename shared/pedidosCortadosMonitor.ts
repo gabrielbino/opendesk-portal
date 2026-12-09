@@ -24,7 +24,7 @@ export type TipoCorte = (typeof TIPOS_CORTE)[number];
 
 /** O que um monitoramento olha. A agenda (dias + janela) é a de `shared/agenda.ts`. */
 export interface RegraMonitor {
-  /** Ids das políticas (`Id_PolCom` da POCOM) — a chave estável; o código é só o que se mostra. */
+  /** Ids das políticas (`Id_PolCom`) — a chave estável; o código é só o que se mostra. */
   politicaIds: number[];
   tipos: TipoCorte[];
 }

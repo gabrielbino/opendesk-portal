@@ -8,8 +8,8 @@
  *   2. **categoria do fornecedor** (planilha do Trade ou edição na tela);
  *   3. **sugestão** pelo NCM e pela classe tributária do produto (automática).
  *
- * A chave do fornecedor é o **código do FABRICANTE** do ERP (`PRODU.Cod_Fabricante`): é o único
- * código que o produto carrega. O cadastro de fornecedores (`FORNE`) tem várias razões sociais por
+ * A chave do fornecedor é o **código do FABRICANTE** do ERP (`Cod_Fabricante`): é o único
+ * código que o produto carrega. O cadastro de fornecedores tem várias razões sociais por
  * empresa (Teuto 4, Hypera 3) e o produto não aponta para nenhuma delas.
  *
  * Mora no `shared/` porque três pontas leem a mesma coisa: a tela (fila de curadoria, cobertura),

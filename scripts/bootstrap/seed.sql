@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- ============================================================================
 -- OpenDesk — seed do banco do PORTAL (idempotente). Roda DEPOIS de schema.sql.
 -- No docker-compose o MySQL usa MYSQL_DATABASE=opendesk, então o banco padrão já

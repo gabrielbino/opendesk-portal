@@ -13,15 +13,17 @@ re='^mysql://([^:]+):([^@]*)@([^:/]+):?([0-9]*)'
 [[ "$URL" =~ $re ]] || { echo "MYSQL_URL inválida"; exit 1; }
 U="${BASH_REMATCH[1]}"; P="${BASH_REMATCH[2]}"; H="${BASH_REMATCH[3]}"; PORT="${BASH_REMATCH[4]:-3306}"
 DB=opendesk_schema_tmp
-my() { "${BIN}mysql" -h"$H" -P"$PORT" -u"$U" -p"$P" "$@" 2>/dev/null; }
+my() { "${BIN}mysql" --default-character-set=utf8mb4 -h"$H" -P"$PORT" -u"$U" -p"$P" "$@" 2>/dev/null; }
 cd "$(dirname "$0")/.."
 my -e "DROP DATABASE IF EXISTS $DB; CREATE DATABASE $DB CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
 my "$DB" < scripts/bootstrap/schema.sql
 for f in server/scripts/*/apply-schema.mjs; do
   DATABASE_URL="$URL/$DB" node "$f" > /dev/null || { echo "falhou: $f"; exit 1; }
 done
-"${BIN}mysqldump" -h"$H" -P"$PORT" -u"$U" -p"$P" --no-data --skip-comments --skip-add-drop-table \
+"${BIN}mysqldump" --default-character-set=utf8mb4 -h"$H" -P"$PORT" -u"$U" -p"$P" --no-data --skip-comments --skip-add-drop-table \
   --skip-set-charset --set-gtid-purged=OFF "$DB" 2>/dev/null \
-  | sed -E 's/ AUTO_INCREMENT=[0-9]+//' | tr -d '\r' > scripts/bootstrap/schema.sql
+  | sed -E 's/ AUTO_INCREMENT=[0-9]+//' | tr -d '\r' > scripts/bootstrap/schema.sql.tmp
+{ echo "SET NAMES utf8mb4;"; cat scripts/bootstrap/schema.sql.tmp; } > scripts/bootstrap/schema.sql
+rm scripts/bootstrap/schema.sql.tmp
 my -e "DROP DATABASE $DB"
 echo "schema.sql: $(grep -c 'CREATE TABLE' scripts/bootstrap/schema.sql) tabelas"

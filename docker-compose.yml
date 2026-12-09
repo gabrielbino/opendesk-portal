@@ -21,6 +21,7 @@ services:
       # Bootstrap AUTOMÁTICO (só roda quando o volume está vazio — clone novo):
       - ./scripts/bootstrap/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./scripts/bootstrap/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ./scripts/bootstrap/demo.sql:/docker-entrypoint-initdb.d/02-z-demo.sql:ro
       - ./services/demo-erp/seed.sql:/docker-entrypoint-initdb.d/03-demo-erp.sql:ro
       - ./services/demo-erp/queries-seed.sql:/docker-entrypoint-initdb.d/04-demo-queries.sql:ro
     healthcheck:

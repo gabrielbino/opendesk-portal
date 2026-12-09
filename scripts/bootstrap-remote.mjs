@@ -33,8 +33,9 @@ async function run() {
   try {
     const steps = [
       ["criar banco opendesk", "CREATE DATABASE IF NOT EXISTS `opendesk` CHARACTER SET utf8mb4;"],
-      ["schema opendesk (108 tabelas)", "USE `opendesk`;\n" + (await read("scripts/bootstrap/schema.sql"))],
+      ["schema opendesk (149 tabelas)", "USE `opendesk`;\n" + (await read("scripts/bootstrap/schema.sql"))],
       ["seed opendesk (admin + singletons)", "USE `opendesk`;\n" + (await read("scripts/bootstrap/seed.sql"))],
+      ["demo opendesk (pessoas, chamados, projetos, inventário)", "USE `opendesk`;\n" + (await read("scripts/bootstrap/demo.sql"))],
       ["demo_erp (tabelas + dados)", await read("services/demo-erp/seed.sql")],
       ["queries nomeadas", await read("services/demo-erp/queries-seed.sql")],
     ];

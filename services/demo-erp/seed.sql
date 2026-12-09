@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- ============================================================================
 -- OpenDesk — demo-erp: banco "ERP de cliente" sintético.
 -- Alimenta as queries nomeadas (ver services/demo-erp/queries.json) que os

@@ -172,7 +172,7 @@ export default function ClienteInicio() {
     <div className="min-h-screen bg-[var(--background)]">
       <header className="sticky top-0 z-30 border-b border-border bg-surface-raised/95 backdrop-blur supports-[backdrop-filter]:bg-surface-raised/80">
         <div className={cn(PAGE_CONTAINER, "flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5")}>
-          <img src="/logo-opendesk-dashboard.svg" alt="OPENDESK" className="h-8 w-auto shrink-0 object-contain" />
+          <img src="/logo-opendesk-dashboard.svg" alt="OpenDesk" className="h-8 w-auto shrink-0 object-contain" />
           <span className="hidden border-l border-border pl-3 text-sm font-semibold text-brand sm:inline">
             Portal do Cliente
           </span>

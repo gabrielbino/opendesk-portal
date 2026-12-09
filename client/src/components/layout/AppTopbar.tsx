@@ -8,8 +8,8 @@ import UserMenu from "./UserMenu";
  * Marca clicável → tela inicial · sino de notificações · menu do usuário. Não confundir com o
  * PanelHeader (cabeçalho contextual de cada página: voltar/título/ações).
  *
- * A marca é a **assinatura oficial** (`/logo-opendesk-dashboard.svg`), que já traz símbolo + "OPENDESK"
- * — por isso não há mais ícone montado em código nem o texto "OPENDESK" ao lado. "Portal Corporativo"
+ * A marca é a **assinatura oficial** (`/logo-opendesk-dashboard.svg`), que já traz símbolo + "OpenDesk"
+ * — por isso não há mais ícone montado em código nem o texto "OpenDesk" ao lado. "Portal Corporativo"
  * segue como complemento, só a partir do `md`.
  *
  * 🔜 Modo escuro: este arquivo é a versão para fundo claro (o SVG embute um PNG, então não dá para
@@ -32,7 +32,7 @@ export default function AppTopbar() {
               Um degrau menor no mobile para sobrar espaço ao sino + menu do usuário. */}
           <img
             src="/logo-opendesk-dashboard.svg"
-            alt="OPENDESK"
+            alt="OpenDesk"
             className="h-7 w-auto sm:h-8"
             /* Marca do topo: carrega junto com a tela, sem lazy. */
             fetchPriority="high"

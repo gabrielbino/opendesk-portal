@@ -2,9 +2,9 @@ import { motion } from 'framer-motion';
 
 /**
  * Spinner de carregamento do portal — anéis nas cores da marca girando em volta do **símbolo** da
- * OPENDESK.
+ * OpenDesk.
  *
- * Antes o centro escrevia "OPENDESK" em texto (fonte do sistema, sobre um círculo ciano) — marca
+ * Antes o centro escrevia "OpenDesk" em texto (fonte do sistema, sobre um círculo ciano) — marca
  * "montada em código", fora da identidade. Agora usa o símbolo oficial: o mesmo arquivo do ícone da
  * aba (`android-chrome-192x192.png`, 11 KB, fundo transparente) — leve o bastante para uma tela que
  * aparece justamente **antes** de o app carregar; a assinatura completa (125 KB) seria pesada aqui.
@@ -59,7 +59,7 @@ export default function LoadingSpinner({
         {/* Símbolo da marca, com respiração suave */}
         <motion.img
           src="/android-chrome-192x192.png"
-          alt="OPENDESK"
+          alt="OpenDesk"
           style={{ width: marca, height: marca }}
           className="object-contain"
           animate={{ scale: [1, 1.06, 1], opacity: [0.85, 1, 0.85] }}

@@ -157,7 +157,7 @@ export default function PortalDashboard() {
                     {user?.name?.split(' ')[0] || 'Usuário'}
                   </h1>
                   <p className="text-white/70 text-sm mt-1 hidden sm:block">
-                    OPENDESK — Sistema Integrado de Gestão Corporativa
+                    OpenDesk — Sistema Integrado de Gestão Corporativa
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">

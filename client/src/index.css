@@ -51,7 +51,7 @@
 }
 
 /* ═══════════════════════════════════════════════════════
-   OPENDESK DESIGN SYSTEM — Light Blue & White Theme
+   OpenDesk DESIGN SYSTEM — Light Blue & White Theme
    Primary:   #1D6FD8  (Corporate Blue)
    Accent:    #E8F1FB  (Light Blue Tint)
    Background:#F5F8FF  (Off-white with blue tint)
@@ -62,7 +62,7 @@
 :root {
   /* ── Brand ──
      Cores EXTRAÍDAS da assinatura oficial (client/public/logo-opendesk-dashboard.svg): amostrando os
-     pixels, 70% são o navy #304296 (texto "OPENDESK" + parte escura do losango) e 28% o azul-aço
+     pixels, 70% são o navy #304296 (texto "OpenDesk" + parte escura do losango) e 28% o azul-aço
      #60A4BE (parte clara do losango). O azul anterior (#1D6FD8) era bem mais claro e saturado
      (chroma 0,19 × 0,139) — daí a interface não "casar" com a logo.
      👉 Se o marketing enviar os HEX oficiais do manual, troque AQUI: o portal inteiro acompanha. */

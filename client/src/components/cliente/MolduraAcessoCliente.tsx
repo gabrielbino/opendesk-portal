@@ -15,7 +15,7 @@ export default function MolduraAcessoCliente({ children }: { children: ReactNode
           <div className="absolute -bottom-16 left-1/4 w-96 h-96 rounded-full bg-white/10" />
         </div>
 
-        <img src="/logo-opendesk.svg" alt="OPENDESK" className="relative h-12 w-auto self-start object-contain xl:h-14" />
+        <img src="/logo-opendesk.svg" alt="OpenDesk" className="relative h-12 w-auto self-start object-contain xl:h-14" />
 
         <div className="relative space-y-6">
           <h1 className="text-white font-bold leading-tight" style={{ fontSize: "clamp(2rem, 3.5vw, 3rem)" }}>
@@ -31,7 +31,7 @@ export default function MolduraAcessoCliente({ children }: { children: ReactNode
       </div>
 
       <div className="flex-1 flex flex-col items-center justify-center px-4 sm:px-8 py-10 min-h-screen">
-        <img src="/logo-opendesk-dashboard.svg" alt="OPENDESK" className="lg:hidden mb-8 h-10 w-auto object-contain" />
+        <img src="/logo-opendesk-dashboard.svg" alt="OpenDesk" className="lg:hidden mb-8 h-10 w-auto object-contain" />
         <div className="w-full max-w-sm rounded-2xl border border-border bg-surface-raised p-6 shadow-sm sm:max-w-md sm:p-7 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none">
           {children}
         </div>

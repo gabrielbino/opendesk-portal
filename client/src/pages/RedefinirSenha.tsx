@@ -62,7 +62,7 @@ export default function RedefinirSenha() {
     <div className="min-h-screen w-full flex items-center justify-center bg-[var(--background)] px-4 py-10">
       <div className="w-full max-w-sm rounded-2xl border border-border bg-surface-raised p-6 shadow-sm sm:max-w-md sm:p-7">
         <div className="flex justify-center mb-6">
-          <img src="/logo-opendesk-dashboard.svg" alt="OPENDESK" className="h-10 w-auto object-contain" />
+          <img src="/logo-opendesk-dashboard.svg" alt="OpenDesk" className="h-10 w-auto object-contain" />
         </div>
 
         {invalido ? (

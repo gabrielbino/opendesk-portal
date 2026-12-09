@@ -1719,7 +1719,8 @@ export async function fetchQuarentenaERP(
 }
 
 /**
- * **Zonas do armazém** — consulta 1063, chamada pelo CÓDIGO (a chave nomeada não foi informada).
+ * **Zonas do armazém** — consulta 1063 (`zonas_armazem`). Vai o código e a chave: a query-api
+ * do OpenDesk só resolve pela chave.
  * Medido em 25/11/2026: 101 zonas, de TODOS os estabelecimentos (SC 41, RS 25 e 35 no
  * estabelecimento 0) — o parâmetro `cod_estab` é ignorado, e o recorte por estabelecimento fica em
  * `zonasDoEstab`. Colunas: `Cod_Estabe`, `Cod_Zon`, `Des_Zon`, `Num_RuaIni`, `Num_RuaFim`, `Cod_Dep`…
@@ -1727,6 +1728,7 @@ export async function fetchQuarentenaERP(
 export async function fetchZonasArmazem(): Promise<ZonaArmazem[]> {
   const resp = await erpApiPost<{ dados?: unknown }>("api/consulta/executar", {
     codigoQuery: 1063,
+    chave: "zonas_armazem",
     parametros: {},
   });
   const dados = (Array.isArray(resp?.dados) ? resp.dados : []) as Record<string, unknown>[];

@@ -1,7 +1,7 @@
 /**
  * OpenDesk — Query API (genérica, executor de queries nomeadas)
  * ------------------------------------------------------------------
- * Reproduz o contrato que o portal já consome (server/neosulApi.ts):
+ * Reproduz o contrato que o portal já consome (server/erpApi.ts):
  *   POST /api/auth/login        { usuario, senha }      -> { token, expiraEm }
  *   POST /api/consulta/executar { chave, parametros }   -> { dados: [...] }   (Bearer)
  *

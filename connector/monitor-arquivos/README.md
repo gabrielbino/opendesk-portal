@@ -1,7 +1,7 @@
 # Coletor de arquivos — Monitor de Integrações (OpenDesk)
 
 Agente "burro" da **Fase 3** do submódulo *Monitor de Integrações* (módulo Indicadores) do portal OpenDesk.
-Roda na **VM Ubuntu `srvappapi`** (rede interna), varre as pastas monitoradas e publica o snapshot no
+Roda na **VM Ubuntu `vm-apps`** (rede interna), varre as pastas monitoradas e publica o snapshot no
 portal. **Não decide nada** — toda a regra (cor/SLA/alerta WhatsApp) vive no cérebro do portal.
 
 - Contrato + arquitetura: [`docs/monitor-arquivos-handoff.md`](../../docs/monitor-arquivos-handoff.md)

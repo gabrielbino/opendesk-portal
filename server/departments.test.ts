@@ -68,7 +68,6 @@ describe('Departments', () => {
       email: `test-dept-${Date.now()}@example.com`,
       passwordHash: 'hashedpassword',
       role: 'user',
-      approvalStatus: 'approved',
     });
 
     expect(testUser).toBeDefined();
@@ -114,7 +113,6 @@ describe('Departments', () => {
       email: `test-dept-del-${Date.now()}@example.com`,
       passwordHash: 'hashedpassword',
       role: 'user',
-      approvalStatus: 'approved',
     });
 
     expect(dept).toBeDefined();

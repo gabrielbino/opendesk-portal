@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 
 import { usePresenceHeartbeat } from "@/hooks/usePresenceHeartbeat";
 import AppTopbar from "./AppTopbar";
+import ChatSuporteGlobal from "@/components/chat/ChatSuporteGlobal";
+import { AcoesFlutuantesProvider } from "@/components/chat/AcoesFlutuantes";
 
 /**
  * Casca compartilhada das telas autenticadas: barra global (AppTopbar) no topo + o conteúdo da
@@ -14,7 +16,15 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-[var(--background)]">
       <AppTopbar />
-      <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+      {/*
+        O provedor embrulha o conteúdo porque QUALQUER tela pode declarar uma ação flutuante
+        (`useAcaoFlutuante`) — o assistente do Superestocados é o primeiro caso. Ele renderiza a
+        pilha no canto; o chat de suporte só declara as ações dele.
+      */}
+      <AcoesFlutuantesProvider>
+        <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+        <ChatSuporteGlobal />
+      </AcoesFlutuantesProvider>
     </div>
   );
 }

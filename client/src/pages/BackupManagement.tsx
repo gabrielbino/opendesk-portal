@@ -1,495 +1,259 @@
-import { useState } from "react";
-import { trpc } from "@/lib/trpc";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Database, Download, RefreshCw, CheckCircle, XCircle, Clock, HardDrive, Github, GitCommit, RotateCcw, ExternalLink } from "lucide-react";
-import { format, formatDistanceToNow } from "date-fns";
-import { ptBR } from "date-fns/locale";
+import { AlertTriangle, CloudUpload, Database, HardDrive, Loader2, RefreshCw, ShieldCheck, TerminalSquare } from "lucide-react";
 import { toast } from "sonner";
+
+import KpiGrid from "@/components/KpiGrid";
 import SubmodulePage from "@/components/templates/SubmodulePage";
 import KpiCard from "@/components/templates/KpiCard";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { contar } from "@/lib/plural";
+import { trpc } from "@/lib/trpc";
+import { cn } from "@/lib/utils";
+import { BYTES_POR_GB, FAIXAS_DE_AVISO, HORAS_ATE_ATRASO, RETENCAO } from "@shared/backupRemoto";
+import { formatarDataBr, formatarDataHoraBr } from "@shared/datas";
 
+const tamanho = (bytes: number) =>
+  bytes >= BYTES_POR_GB
+    ? `${(bytes / BYTES_POR_GB).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} GB`
+    : `${(bytes / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
+
+/**
+ * Administração → Backups: o STATUS do backup do banco (set/2026). Ver docs/backup-remoto.md.
+ *
+ * O backup é o `mysqldump` diário da VM; a redundância é a cópia CRIPTOGRAFADA dele no Cloudflare R2.
+ * Esta tela mostra os dois e o uso do plano gratuito — e não restaura nada: restaurar é por script,
+ * de propósito (a tela antiga repunha só parte das tabelas e deixava o banco incoerente).
+ */
 export default function BackupManagement() {
-  const [restoreBackupId, setRestoreBackupId] = useState<number | null>(null);
-  const [restoreGitHubSha, setRestoreGitHubSha] = useState<string | null>(null);
-  const [verifyingId, setVerifyingId] = useState<number | null>(null);
-
-  // S3 Backups
-  const { data: backups = [], isLoading, refetch } = (trpc as any).backups.list.useQuery();
-  
-  // GitHub Backups
-  const { data: githubCommits = [], isLoading: isLoadingGitHub, refetch: refetchGitHub } = 
-    (trpc as any).backups.listGitHubBackups.useQuery(undefined, {
-      retry: 1,
-      onError: (error: any) => {
-        console.error('Error loading GitHub backups:', error);
-      },
-    });
-
-  const createBackupMutation = (trpc as any).backups.create.useMutation({
-    onSuccess: () => {
-      toast.success("Backup criado com sucesso!");
-      refetch();
+  const status = trpc.backups.status.useQuery(undefined, { refetchOnWindowFocus: false });
+  const enviar = trpc.backups.enviarAgora.useMutation({
+    onSuccess: (r) => {
+      toast.success(r.enviado ? `Cópia ${r.enviado} enviada e conferida.` : "A cópia de hoje já estava no R2.");
+      status.refetch();
     },
-    onError: (error: any) => {
-      toast.error(`Erro ao criar backup: ${error.message}`);
+    onError: (e) => {
+      toast.error(e.message);
+      status.refetch();
     },
   });
 
-  const githubBackupMutation = (trpc as any).backups.pushToGitHub.useMutation({
-    onSuccess: (data: any) => {
-      toast.success(`Backup enviado ao GitHub com sucesso! ${data.recordCount ? `(${data.recordCount} registros)` : ''}`);
-      refetchGitHub();
-    },
-    onError: (error: any) => {
-      toast.error(`Erro ao enviar backup ao GitHub: ${error.message}`);
-    },
-  });
-
-  const restoreBackupMutation = (trpc as any).backups.restore.useMutation({
-    onSuccess: () => {
-      toast.success("Backup restaurado com sucesso! Recarregando pagina...");
-      setTimeout(() => window.location.reload(), 2000);
-    },
-    onError: (error: any) => {
-      toast.error(`Erro ao restaurar backup: ${error.message}`);
-    },
-  });
-
-  const restoreFromGitHubMutation = (trpc as any).backups.restoreFromGitHub.useMutation({
-    onSuccess: (data: any) => {
-      toast.success(`Restauracao do GitHub concluida! ${data.totalRecords ? `(${data.totalRecords} registros)` : ''} Recarregando...`);
-      setTimeout(() => window.location.reload(), 2000);
-    },
-    onError: (error: any) => {
-      toast.error(`Erro ao restaurar do GitHub: ${error.message}`);
-    },
-  });
-
-  const verifyBackupQuery = (trpc as any).backups.verify.useQuery(
-    { id: verifyingId! },
-    { 
-      enabled: verifyingId !== null,
-      onSuccess: (data: any) => {
-        if (data.valid) {
-          toast.success("Backup verificado: integridade confirmada!");
-        } else {
-          toast.error(`Backup corrompido: ${data.error}`);
-        }
-        setVerifyingId(null);
-      },
-      onError: (error: any) => {
-        toast.error(`Erro ao verificar backup: ${error.message}`);
-        setVerifyingId(null);
-      },
-    }
-  );
-
-  const handleCreateBackup = () => {
-    createBackupMutation.mutate();
-  };
-
-  const handleGitHubBackup = () => {
-    githubBackupMutation.mutate();
-  };
-
-  const handleVerifyBackup = (id: number) => {
-    setVerifyingId(id);
-  };
-
-  const handleRestoreBackup = (id: number) => {
-    setRestoreBackupId(id);
-  };
-
-  const handleRestoreFromGitHub = (sha: string) => {
-    setRestoreGitHubSha(sha);
-  };
-
-  const confirmRestore = () => {
-    if (restoreBackupId) {
-      restoreBackupMutation.mutate({ id: restoreBackupId });
-      setRestoreBackupId(null);
-    }
-  };
-
-  const confirmGitHubRestore = () => {
-    if (restoreGitHubSha) {
-      restoreFromGitHubMutation.mutate({ sha: restoreGitHubSha });
-      setRestoreGitHubSha(null);
-    }
-  };
-
-  const formatFileSize = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  };
-
-  const githubBackupsWithData = githubCommits.filter((c: any) => c.hasBackupData);
+  const s = status.data;
+  const pct = s ? (s.usoBytes / (s.limiteGb * BYTES_POR_GB)) * 100 : 0;
+  const tomDoUso = pct >= FAIXAS_DE_AVISO[1] ? "danger" : pct >= FAIXAS_DE_AVISO[0] ? "warning" : "default";
+  const ultimoLocal = s?.dumpsLocais[0];
 
   return (
     <SubmodulePage
       title="Backups"
-      subtitle="Backups automáticos diários com rotação de 7 dias + GitHub"
+      subtitle="mysqldump diário da VM + cópia criptografada no Cloudflare R2"
       icon={<HardDrive size={20} />}
       iconGradient="from-amber-500 to-amber-600"
       backPath="/admin"
       backLabel="Administração"
       headerActions={
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => { refetch(); refetchGitHub(); }}
-            disabled={isLoading || isLoadingGitHub}
-          >
-            <RefreshCw className={`h-4 w-4 ${(isLoading || isLoadingGitHub) ? 'animate-spin' : ''}`} />
+          <Button size="sm" variant="ghost" onClick={() => status.refetch()} disabled={status.isFetching} title="Atualizar">
+            <RefreshCw className={cn("h-4 w-4", status.isFetching && "animate-spin")} />
           </Button>
           <Button
             size="sm"
-            variant="outline"
-            onClick={handleGitHubBackup}
-            disabled={githubBackupMutation.isPending}
+            onClick={() => enviar.mutate()}
+            disabled={!s?.configurado || enviar.isPending}
+            title={s?.configurado ? "Enviar a cópia de hoje agora" : "Configure o backup remoto primeiro"}
+            className="gap-1.5"
           >
-            <Github className="h-4 w-4 mr-1.5" />
-            <span className="hidden sm:inline">{githubBackupMutation.isPending ? "Enviando..." : "GitHub"}</span>
-          </Button>
-          <Button
-            size="sm"
-            onClick={handleCreateBackup}
-            disabled={createBackupMutation.isPending}
-          >
-            <Database className="h-4 w-4 mr-1.5" />
-            <span className="hidden sm:inline">{createBackupMutation.isPending ? "Criando..." : "Backup S3"}</span>
+            {enviar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
+            <span className="hidden sm:inline">Enviar agora</span>
           </Button>
         </div>
       }
     >
-      <div className="space-y-6">
-        {/* KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="space-y-4">
+        {status.error && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+            Não foi possível ler o status: {status.error.message}
+          </div>
+        )}
+
+        {s && !s.configurado && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+            <p className="flex items-center gap-2 font-semibold">
+              <AlertTriangle className="h-4 w-4 shrink-0" /> Backup remoto não configurado
+            </p>
+            <p className="mt-1 text-xs">
+              O banco continua com o backup local da VM, mas sem cópia fora dela. Defina no <code>.env</code> as variáveis{" "}
+              <code>BACKUP_REMOTO_ENDPOINT</code>, <code>_BUCKET</code>, <code>_ACCESS_KEY_ID</code>,{" "}
+              <code>_SECRET_ACCESS_KEY</code> e <code>_CHAVE</code> — passo a passo em <code>docs/backup-remoto.md</code>.
+            </p>
+          </div>
+        )}
+
+        {s?.estado?.ultimoErro && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+            <p className="font-semibold">Última execução falhou</p>
+            <p className="mt-1 break-words text-xs">
+              {formatarDataHoraBr(s.estado.ultimaExecucaoEm)} — {s.estado.ultimoErro}
+            </p>
+          </div>
+        )}
+
+        <KpiGrid cols={4}>
           <KpiCard
-            title="Backups S3"
-            value={backups.length}
-            icon={<Database size={20} />}
-            iconColor="text-blue-500"
-            tooltip="Quantidade de backups disponíveis no armazenamento S3. Rotação automática de 7 dias."
-            sublabel="Disponíveis para restauração"
-          />
-          <KpiCard
-            title="Último Backup S3"
-            value={
-              backups.length > 0
-                ? format(backups[0].createdAt, "dd/MM HH:mm", { locale: ptBR })
-                : "Nenhum"
-            }
-            icon={<Clock size={20} />}
+            title="Última cópia remota"
+            value={s?.estado?.ultimoSucessoEm ? formatarDataHoraBr(s.estado.ultimoSucessoEm) : "—"}
+            loading={status.isLoading}
+            icon={<ShieldCheck className="h-4 w-4" />}
             iconColor="text-emerald-500"
-            tooltip="Data e hora do backup S3 mais recente. Backups automáticos ocorrem às 2h da manhã."
-            sublabel={backups.length > 0 ? `Por ${backups[0].createdBy}` : "Crie o primeiro backup"}
+            tone={s?.configurado ? (s.atrasado ? "danger" : "success") : "default"}
+            pulse={Boolean(s?.atrasado)}
+            valueClassName="truncate text-lg tabular-nums"
+            sublabel={
+              s?.atrasado
+                ? `atrasada — mais de ${HORAS_ATE_ATRASO}h sem cópia nova`
+                : s?.estado?.ultimaCopiaBytes
+                  ? `${tamanho(s.estado.ultimaCopiaBytes)} · criptografada`
+                  : "criptografada (AES-256)"
+            }
           />
           <KpiCard
-            title="Backups GitHub"
-            value={githubBackupsWithData.length}
-            icon={<Github size={20} />}
-            iconColor="text-gray-700"
-            tooltip="Commits no repositório GitHub que contêm dados de backup restauráveis."
-            sublabel="Commits com dados de backup"
+            title="Cópias no R2"
+            value={s ? s.copias.length : "—"}
+            loading={status.isLoading}
+            icon={<Database className="h-4 w-4" />}
+            iconColor="text-sky-500"
+            valueClassName="tabular-nums"
+            sublabel={`${RETENCAO.diarias} diárias + 1 por mês (${RETENCAO.mensais} meses)`}
           />
           <KpiCard
-            title="Espaco S3"
-            value={formatFileSize(backups.reduce((sum: number, b: any) => sum + b.fileSize, 0))}
-            icon={<HardDrive size={20} />}
+            title="Uso do plano gratuito"
+            value={s ? `${pct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%` : "—"}
+            loading={status.isLoading}
+            icon={<CloudUpload className="h-4 w-4" />}
             iconColor="text-amber-500"
-            tooltip="Espaço total utilizado pelos backups no armazenamento S3."
-            sublabel="Total em armazenamento"
+            tone={tomDoUso}
+            valueClassName="tabular-nums"
+            sublabel={s ? `${tamanho(s.usoBytes)} de ${s.limiteGb} GB · aviso em ${FAIXAS_DE_AVISO.join("% e ")}%` : undefined}
+          />
+          <KpiCard
+            title="Último dump local"
+            value={ultimoLocal ? formatarDataBr(ultimoLocal.dia) : "—"}
+            loading={status.isLoading}
+            icon={<HardDrive className="h-4 w-4" />}
+            iconColor="text-slate-500"
+            tone={s && !ultimoLocal ? "danger" : "default"}
+            valueClassName="tabular-nums"
+            sublabel={ultimoLocal ? `${tamanho(ultimoLocal.bytes)} · mysqldump da VM (14 dias)` : "nenhum dump encontrado na VM"}
+          />
+        </KpiGrid>
+
+        {s && (
+          <div className="h-2 w-full overflow-hidden rounded-full bg-muted" title={`${tamanho(s.usoBytes)} de ${s.limiteGb} GB`}>
+            <div
+              className={cn(
+                "h-full rounded-full transition-all",
+                tomDoUso === "danger" ? "bg-rose-500" : tomDoUso === "warning" ? "bg-amber-500" : "bg-emerald-500",
+              )}
+              style={{ width: `${Math.min(100, pct)}%` }}
+            />
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <ListaDeCopias
+            titulo="Cópias no Cloudflare R2"
+            descricao={s?.bucket ? `bucket ${s.bucket}` : "criptografadas — abrem só com a chave"}
+            itens={s?.copias.map((c) => ({ dia: c.dia, bytes: c.bytes })) ?? []}
+            carregando={status.isLoading}
+            vazio={s?.configurado ? (s.erroAoListar ? `Não foi possível listar: ${s.erroAoListar}` : "Nenhuma cópia ainda — use Enviar agora.") : "Backup remoto não configurado."}
+          />
+          <ListaDeCopias
+            titulo="Dumps locais (VM)"
+            descricao="/var/backups/opendesk — gerados às 02:30 BRT, guardados por 14 dias"
+            itens={s?.dumpsLocais.map((d) => ({ dia: d.dia, bytes: d.bytes })) ?? []}
+            carregando={status.isLoading}
+            vazio="Nenhum dump encontrado neste servidor (no dev é o esperado)."
           />
         </div>
 
-        {/* Tabs: S3 Backups / GitHub Backups */}
-        <Tabs defaultValue="s3" className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="s3">
-              <Database className="h-4 w-4 mr-2" />
-              S3
-            </TabsTrigger>
-            <TabsTrigger value="github">
-              <Github className="h-4 w-4 mr-2" />
-              GitHub
-            </TabsTrigger>
-          </TabsList>
-
-          {/* S3 Backups Tab */}
-          <TabsContent value="s3">
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">Histórico de Backups (S3)</CardTitle>
-                <CardDescription>
-                  Backups criados automaticamente às 2h da manhã, mantidos por 7 dias
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                {isLoading ? (
-                  <div className="text-center py-8 text-muted-foreground">Carregando backups...</div>
-                ) : backups.length === 0 ? (
-                  <div className="text-center py-12 text-muted-foreground">
-                    <Database className="h-12 w-12 mx-auto mb-4 opacity-30" />
-                    <p className="font-medium">Nenhum backup disponível</p>
-                    <p className="text-sm mt-1">Crie o primeiro backup manualmente</p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {backups.map((backup: any) => (
-                      <div
-                        key={backup.id}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between p-4 border border-border rounded-lg hover:bg-muted/30 transition-colors gap-3"
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                            <h4 className="font-medium text-sm text-foreground truncate">{backup.filename}</h4>
-                            <Badge
-                              variant={backup.status === "completed" ? "default" : "destructive"}
-                              className={`text-xs ${backup.status === "completed" ? "bg-green-600" : ""}`}
-                            >
-                              {backup.status === "completed" ? (
-                                <><CheckCircle className="h-3 w-3 mr-1" />OK</>
-                              ) : (
-                                <><XCircle className="h-3 w-3 mr-1" />Falhou</>
-                              )}
-                            </Badge>
-                          </div>
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
-                            <span>{format(backup.createdAt, "dd/MM/yyyy 'as' HH:mm", { locale: ptBR })}</span>
-                            <span className="hidden sm:inline">|</span>
-                            <span>{formatFileSize(backup.fileSize)}</span>
-                            <span className="hidden sm:inline">|</span>
-                            <span>{backup.recordCount.toLocaleString('pt-BR')} registros</span>
-                            <span className="hidden sm:inline">|</span>
-                            <span>Por {backup.createdBy}</span>
-                          </div>
-                        </div>
-                        <div className="flex gap-2 shrink-0">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleVerifyBackup(backup.id)}
-                            disabled={verifyingId === backup.id}
-                            className="text-xs h-8"
-                          >
-                            {verifyingId === backup.id ? <RefreshCw className="h-3 w-3 animate-spin" /> : <CheckCircle className="h-3 w-3" />}
-                            <span className="ml-1 hidden sm:inline">Verificar</span>
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => window.open(backup.s3Url, '_blank')}
-                            className="text-xs h-8"
-                          >
-                            <Download className="h-3 w-3" />
-                            <span className="ml-1 hidden sm:inline">Download</span>
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleRestoreBackup(backup.id)}
-                            disabled={restoreBackupMutation.isPending}
-                            className="text-xs h-8 text-destructive hover:text-destructive"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            <span className="ml-1 hidden sm:inline">Restaurar</span>
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          {/* GitHub Backups Tab */}
-          <TabsContent value="github">
-            <Card>
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div>
-                    <CardTitle className="text-base flex items-center gap-2">
-                      <Github className="h-4 w-4" />
-                      Backups no GitHub
-                    </CardTitle>
-                    <CardDescription>
-                      Restaure dados a partir de commits no repositório{" "}
-                      <a 
-                        href="https://github.com/opendesktecnologia/CHAMADOS" 
-                        target="_blank" 
-                        rel="noopener noreferrer"
-                        className="text-primary hover:underline font-medium inline-flex items-center gap-0.5"
-                      >
-                        opendesktecnologia/CHAMADOS
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </CardDescription>
-                  </div>
-                  <Button
-                    onClick={() => refetchGitHub()}
-                    variant="ghost"
-                    size="sm"
-                    disabled={isLoadingGitHub}
-                  >
-                    <RefreshCw className={`h-4 w-4 ${isLoadingGitHub ? 'animate-spin' : ''}`} />
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {isLoadingGitHub ? (
-                  <div className="text-center py-8 text-muted-foreground">
-                    <RefreshCw className="h-8 w-8 mx-auto mb-4 animate-spin opacity-30" />
-                    <p>Carregando commits do GitHub...</p>
-                  </div>
-                ) : githubCommits.length === 0 ? (
-                  <div className="text-center py-12 text-muted-foreground">
-                    <Github className="h-12 w-12 mx-auto mb-4 opacity-30" />
-                    <p className="font-medium">Nenhum commit encontrado</p>
-                    <p className="text-sm mt-1">Faça o primeiro backup para o GitHub</p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {githubCommits.map((commit: any) => (
-                      <div
-                        key={commit.sha}
-                        className={`flex flex-col sm:flex-row sm:items-center justify-between p-4 border rounded-lg transition-colors gap-3 ${
-                          commit.hasBackupData 
-                            ? 'hover:bg-muted/30 border-border' 
-                            : 'bg-muted/20 border-border/50 opacity-60'
-                        }`}
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                            <GitCommit className="h-4 w-4 text-muted-foreground shrink-0" />
-                            <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded shrink-0">
-                              {commit.sha.substring(0, 7)}
-                            </code>
-                            <span className="font-medium text-sm text-foreground truncate">{commit.message}</span>
-                            {commit.hasBackupData ? (
-                              <Badge className="bg-green-600 text-xs shrink-0">
-                                <Database className="h-3 w-3 mr-1" />
-                                Com dados
-                              </Badge>
-                            ) : (
-                              <Badge variant="secondary" className="text-xs shrink-0">
-                                Sem dados
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap ml-6">
-                            <span>{format(new Date(commit.date), "dd/MM/yyyy 'as' HH:mm", { locale: ptBR })}</span>
-                            <span className="hidden sm:inline">|</span>
-                            <span>{formatDistanceToNow(new Date(commit.date), { addSuffix: true, locale: ptBR })}</span>
-                            <span className="hidden sm:inline">|</span>
-                            <span>Por {commit.author}</span>
-                          </div>
-                        </div>
-                        <div className="flex gap-2 shrink-0">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => window.open(`https://github.com/opendesktecnologia/CHAMADOS/commit/${commit.sha}`, '_blank')}
-                            className="text-xs h-8"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            <span className="ml-1 hidden sm:inline">Ver</span>
-                          </Button>
-                          {commit.hasBackupData && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleRestoreFromGitHub(commit.sha)}
-                              disabled={restoreFromGitHubMutation.isPending}
-                              className="text-xs h-8 text-destructive hover:text-destructive"
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                              <span className="ml-1 hidden sm:inline">Restaurar</span>
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <TerminalSquare className="h-4 w-4" /> Como restaurar
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Pelo terminal, de propósito — e funciona de qualquer máquina com o repositório e o <code>.env</code>, inclusive se a
+              VM tiver sido perdida.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs">
+            <Comando rotulo="Listar as cópias" comando="npx tsx server/scripts/backup/restaurar.ts --listar" />
+            <Comando rotulo="Testar uma cópia (abre, descompacta, não grava)" comando="npx tsx server/scripts/backup/restaurar.ts --conferir AAAA-MM-DD" />
+            <Comando rotulo="Baixar e abrir" comando="npx tsx server/scripts/backup/restaurar.ts --baixar AAAA-MM-DD" />
+            <p className="flex items-start gap-1.5 pt-1 text-amber-700 dark:text-amber-400">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              Aplicar no banco (<code>gunzip -c … | sudo mysql opendesk</code>) SOBRESCREVE tudo — faça antes um mysqldump do estado atual.
+            </p>
+          </CardContent>
+        </Card>
       </div>
-
-      {/* S3 Restore Confirmation Dialog */}
-      <AlertDialog open={restoreBackupId !== null} onOpenChange={() => setRestoreBackupId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Confirmar Restauração de Backup (S3)</AlertDialogTitle>
-            <AlertDialogDescription>
-              <strong className="text-red-600">ATENÇÃO:</strong> Esta ação irá substituir TODOS os dados atuais
-              pelos dados do backup selecionado. Esta operação não pode ser desfeita.
-              <br /><br />
-              Tem certeza que deseja continuar?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmRestore}
-              className="bg-red-600 hover:bg-red-700"
-            >
-              Sim, Restaurar Backup
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* GitHub Restore Confirmation Dialog */}
-      <AlertDialog open={restoreGitHubSha !== null} onOpenChange={() => setRestoreGitHubSha(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Github className="h-5 w-5" />
-              Confirmar Restauração do GitHub
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <strong className="text-red-600">ATENÇÃO:</strong> Esta ação irá baixar os dados do commit{" "}
-              <code className="bg-muted px-1.5 py-0.5 rounded font-mono text-sm">
-                {restoreGitHubSha?.substring(0, 7)}
-              </code>{" "}
-              do repositório GitHub e substituir TODOS os dados atuais do banco de dados.
-              <br /><br />
-              Esta operação não pode ser desfeita. Recomendamos criar um backup S3 antes de prosseguir.
-              <br /><br />
-              Tem certeza que deseja continuar?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmGitHubRestore}
-              className="bg-red-600 hover:bg-red-700"
-            >
-              <RotateCcw className="h-4 w-4 mr-2" />
-              Sim, Restaurar do GitHub
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </SubmodulePage>
+  );
+}
+
+function ListaDeCopias({
+  titulo,
+  descricao,
+  itens,
+  carregando,
+  vazio,
+}: {
+  titulo: string;
+  descricao: string;
+  itens: { dia: string; bytes: number }[];
+  carregando: boolean;
+  vazio: string;
+}) {
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">{titulo}</CardTitle>
+        <CardDescription className="truncate text-xs" title={descricao}>
+          {descricao}
+          {itens.length > 0 && ` · ${contar(itens.length, "arquivo", "arquivos")}`}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {carregando ? (
+          <div className="space-y-2">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-7 w-full" />
+            ))}
+          </div>
+        ) : itens.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">{vazio}</p>
+        ) : (
+          <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+            {itens.map((i) => (
+              <li key={i.dia} className="flex items-center justify-between px-3 py-1.5 text-sm">
+                <span className="tabular-nums">{formatarDataBr(i.dia)}</span>
+                <span className="text-xs tabular-nums text-muted-foreground">{tamanho(i.bytes)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function Comando({ rotulo, comando }: { rotulo: string; comando: string }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-muted-foreground">{rotulo}</p>
+      <code className="mt-0.5 block overflow-x-auto whitespace-nowrap rounded-md bg-muted px-2 py-1.5 font-mono text-[11px] text-foreground">
+        {comando}
+      </code>
+    </div>
   );
 }

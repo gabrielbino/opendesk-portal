@@ -1,8 +1,8 @@
 import { Activity } from "lucide-react";
 import PowerBiEmbed from "@/components/PowerBiEmbed";
 
-const POWERBI_EMBED_URL =
-  "https://app.powerbi.com/view?r=eyJrIjoiOGEwNWRjZTYtMDEwYS00NGE5LTgwZDYtZmU4ZjU5YTgzYThlIiwidCI6Ijg4OWYwYWE3LWM2YjUtNDA4YS1hZTY5LTY0NjJhNjEzYWRlZiJ9";
+/** URL de incorporação do relatório (Power BI → Publicar na web / Incorporar). Vazia na demo. */
+const POWERBI_EMBED_URL: string = import.meta.env.VITE_POWERBI_IQVIA_URL ?? "";
 
 export default function IndicadoresIqviaBi() {
   return (

@@ -2,12 +2,13 @@ import { useState, useRef, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { UserAvatarById } from "@/components/UserAvatar";
 import { Trash2 } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { useConfirmacao } from "@/hooks/useConfirmacao";
 
 interface ProjectCommentsProps {
   projectId: number;
@@ -23,6 +24,7 @@ export default function ProjectComments({ projectId }: ProjectCommentsProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { user } = useAuth();
   const utils = trpc.useUtils();
+  const confirmacao = useConfirmacao();
 
   const { data: comments = [] } = trpc.projectComments.listByProject.useQuery({ projectId });
   const { data: users = [] } = trpc.users.list.useQuery();
@@ -145,19 +147,15 @@ export default function ProjectComments({ projectId }: ProjectCommentsProps) {
   };
 
   const handleDelete = (commentId: number) => {
-    if (confirm("Deseja realmente excluir este comentário?")) {
-      deleteMutation.mutate({ id: commentId });
-    }
+    confirmacao.confirmar({
+      title: "Excluir este comentário?",
+      description: "Ele sai da conversa do projeto para todo mundo. Não dá para desfazer.",
+      confirmLabel: "Excluir",
+      destructive: true,
+      onConfirm: () => deleteMutation.mutateAsync({ id: commentId }),
+    });
   };
 
-  const getInitials = (name: string) => {
-    return name
-      .split(" ")
-      .map((n) => n[0])
-      .join("")
-      .toUpperCase()
-      .slice(0, 2);
-  };
 
   // Render comment content with highlighted mentions
   const renderCommentContent = (content: string, commentMentions: string | null) => {
@@ -210,11 +208,7 @@ export default function ProjectComments({ projectId }: ProjectCommentsProps) {
                     index === selectedMentionIndex ? "bg-gray-100" : ""
                   }`}
                 >
-                  <Avatar className="h-6 w-6">
-                    <AvatarFallback className="bg-blue-500 text-white text-xs">
-                      {getInitials(u.name)}
-                    </AvatarFallback>
-                  </Avatar>
+                  <UserAvatarById userId={u.id} name={u.name} className="h-6 w-6" />
                   <div>
                     <div className="text-sm font-medium">{u.name}</div>
                     <div className="text-xs text-muted-foreground">{u.email}</div>
@@ -241,11 +235,7 @@ export default function ProjectComments({ projectId }: ProjectCommentsProps) {
         ) : (
           comments.map((comment) => (
             <div key={comment.id} className="flex gap-3 p-4 bg-gray-50 rounded-lg">
-              <Avatar className="h-10 w-10">
-                <AvatarFallback className="bg-blue-500 text-white text-sm">
-                  {getInitials(comment.authorName)}
-                </AvatarFallback>
-              </Avatar>
+              <UserAvatarById userId={comment.authorId} name={comment.authorName} className="h-10 w-10" />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between mb-1">
                   <div className="flex items-center gap-2">
@@ -273,6 +263,8 @@ export default function ProjectComments({ projectId }: ProjectCommentsProps) {
           ))
         )}
       </div>
+
+      {confirmacao.dialogo}
     </div>
   );
 }

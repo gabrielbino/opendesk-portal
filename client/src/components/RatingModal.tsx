@@ -1,8 +1,16 @@
 import { useState } from 'react';
-import { Star, X, Send, MessageSquare } from 'lucide-react';
+import { Star, Send, MessageSquare } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { trpc } from '@/lib/trpc';
+import { contar } from '@/lib/plural';
 import { toast } from 'sonner';
 
 interface RatingModalProps {
@@ -69,30 +77,25 @@ export default function RatingModal({
     'Excelente',
   ];
 
+  /*
+    Base `ui/dialog` do projeto (set/2026): era um overlay `fixed inset-0` à mão, com faixa em
+    gradiente e um X PRÓPRIO — o `DialogContent` já renderiza o X, então havia risco dos "dois X"
+    que o CLAUDE.md descreve. Cabeçalho padronizado no `DialogHeader`.
+  */
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-md mx-4 overflow-hidden animate-in fade-in zoom-in duration-200">
-        {/* Header */}
-        <div className="bg-gradient-to-r from-blue-600 to-blue-700 p-4 text-white">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="w-5 h-5" />
-              <h3 className="font-semibold">Avalie o Atendimento</h3>
-            </div>
-            <button
-              onClick={handleSkip}
-              className="p-1 hover:bg-accent rounded-full transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <p className="text-sm text-foreground/80 mt-1">
-            Atendido por <span className="font-medium">{operatorName}</span>
-          </p>
-        </div>
+    <Dialog open onOpenChange={(aberto) => !aberto && handleSkip()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-blue-600" />
+            Avalie o Atendimento
+          </DialogTitle>
+          <DialogDescription>
+            Atendido por <span className="font-medium text-foreground">{operatorName}</span>
+          </DialogDescription>
+        </DialogHeader>
 
-        {/* Content */}
-        <div className="p-6">
+        <div>
           {/* Stars */}
           <div className="text-center mb-6">
             <p className="text-sm text-muted-foreground mb-3">
@@ -102,9 +105,14 @@ export default function RatingModal({
               {[1, 2, 3, 4, 5].map((star) => (
                 <button
                   key={star}
+                  type="button"
                   onClick={() => setRating(star)}
                   onMouseEnter={() => setHoveredRating(star)}
                   onMouseLeave={() => setHoveredRating(0)}
+                  /* Botão só de ícone precisa de nome acessível — sem isto o leitor de tela
+                     anuncia cinco "botão" iguais e não há como avaliar sem enxergar. */
+                  aria-label={`${contar(star, 'estrela', 'estrelas')} — ${ratingLabels[star]}`}
+                  title={ratingLabels[star]}
                   className="p-1 transition-transform hover:scale-110 focus:outline-none"
                 >
                   <Star
@@ -117,11 +125,22 @@ export default function RatingModal({
                 </button>
               ))}
             </div>
-            {(hoveredRating || rating) > 0 && (
-              <p className="text-sm font-medium mt-2 text-foreground">
-                {ratingLabels[hoveredRating || rating]}
-              </p>
-            )}
+            {/*
+              ⚠️ O rótulo ("Regular", "Bom") fica SEMPRE no fluxo, com altura reservada — antes ele
+              só existia depois de escolher a nota, e nascer empurrava tudo para baixo. Como a modal
+              é centrada na tela (`translate-y-[-50%]`), crescer 20px a deslocava 10px para cima: ela
+              **pulava a cada estrela que o cursor tocava**, e as estrelas fugiam de debaixo do
+              ponteiro no meio do clique. `h-5` = a altura de uma linha de `text-sm`, então vazio ele
+              é invisível e o espaço já está pago.
+              `aria-live`: o rótulo muda sem clique (no hover), e mudança silenciosa não chega a quem
+              usa leitor de tela.
+            */}
+            <p
+              className="mt-2 h-5 text-sm font-medium text-foreground"
+              aria-live="polite"
+            >
+              {ratingLabels[hoveredRating || rating]}
+            </p>
           </div>
 
           {/* Comment */}
@@ -153,7 +172,7 @@ export default function RatingModal({
             </Button>
             <Button
               onClick={handleSubmit}
-              className="flex-1 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700"
+              className="flex-1"
               disabled={isSubmitting || rating === 0}
             >
               {isSubmitting ? (
@@ -171,13 +190,10 @@ export default function RatingModal({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-3 bg-muted/50 border-t border-border">
-          <p className="text-xs text-muted-foreground text-center">
-            Sua avaliação nos ajuda a melhorar nosso atendimento
-          </p>
-        </div>
-      </div>
-    </div>
+        <p className="border-t border-border pt-3 text-center text-xs text-muted-foreground">
+          Sua avaliação nos ajuda a melhorar nosso atendimento
+        </p>
+      </DialogContent>
+    </Dialog>
   );
 }

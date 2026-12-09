@@ -1,18 +1,16 @@
 import type { Equipment, Periferico, PerifericoTipo } from "@shared/inventarioMapa";
 import { PERIFERICO_TIPOS } from "@shared/inventarioMapa";
+import { fichaDaColeta, type Coleta } from "@shared/inventarioColeta";
 import { generateId } from "./ids";
 
-/** Estrutura (flexível) do JSON gerado pelo coletor do pendrive. */
-export interface Coleta {
-  nome?: string;
-  patrimonio?: string;
-  serial?: string;
-  mac?: string;
-  sistemaOperacional?: string;
-  responsavel?: string;
-  departamento?: string;
-  perifericos?: { tipo?: string; descricao?: string; patrimonio?: string }[];
-}
+/**
+ * Leitura dos arquivos do coletor do pendrive.
+ *
+ * As REGRAS (o que a coleta descreve, se ela é da máquina certa, o que ela pode sobrescrever) ficam
+ * em `@shared/inventarioColeta`, com testes. Aqui fica só a cola: ler o texto do arquivo e montar
+ * um `Equipment` novo para a importação em lote.
+ */
+export type { Coleta };
 
 /**
  * Lê o texto de um arquivo de coleta e devolve uma lista de coletas.
@@ -62,6 +60,7 @@ export function coletaToEquipment(coleta: Coleta, index: number): Equipment {
       departamento: (coleta.departamento ?? "").trim(),
       status: "Online",
     },
+    ficha: fichaDaColeta(coleta),
     perifericos,
   };
 }

@@ -1,9 +1,11 @@
 import type { Request, Response } from "express";
-import { and, eq, inArray } from "drizzle-orm";
+import { estaAtivoAgora } from "@shared/agenda";
+import { eq } from "drizzle-orm";
 
 import { isScheduledAuthorized } from "./_core/cronAuth";
 import { getDb } from "./db";
-import { indicadoresAlertaCfvConfig, monarqDestino, monarqWaOutbox } from "../drizzle/schema";
+import { indicadoresAlertaCfvConfig } from "../drizzle/schema";
+import { enfileirarWhatsApp } from "./contatosStore";
 import { avaliarAlertaCfv, carregarPedidosLayout } from "./routers/indicadores";
 
 /**
@@ -40,11 +42,9 @@ export async function indicadoresAlertaCfvHandler(req: Request, res: Response) {
         .set({ waAlertaEm: null, waUltimoAlertaEm: null })
         .where(eq(indicadoresAlertaCfvConfig.id, cfg.id));
 
-    // Janela/dias em fuso SP.
+    // Janela/dias em fuso SP — a MESMA regra da agenda do Monitor (shared/agenda.ts).
     const agora = new Date();
-    const sp = new Date(agora.toLocaleString("en-US", { timeZone: "America/Sao_Paulo" }));
-    const dentroJanela =
-      cfg.diasSemana.includes(sp.getDay()) && sp.getHours() >= cfg.horaInicio && sp.getHours() < cfg.horaFim;
+    const dentroJanela = estaAtivoAgora(cfg, agora);
     if (!dentroJanela) {
       if (cfg.waAlertaEm) await limparEstado();
       return res.json({ ok: true, skipped: "fora da janela" });
@@ -70,30 +70,17 @@ export async function indicadoresAlertaCfvHandler(req: Request, res: Response) {
       return res.json({ ok: true, alerta: true, enviado: false, motivo: "aguardando re-alerta" });
     }
 
-    const destinos = await conn
-      .select({ tipo: monarqDestino.tipo, identificador: monarqDestino.identificador })
-      .from(monarqDestino)
-      .where(and(inArray(monarqDestino.id, destinoIds), eq(monarqDestino.ativo, true)));
-    if (destinos.length === 0) {
+    const mensagem = `🔴 ${aval.mensagem}. Verifique se há pedidos travados ou problema na integração.`;
+    const enviados = await enfileirarWhatsApp(destinoIds, mensagem);
+    if (enviados === 0) {
       return res.json({ ok: true, alerta: true, enviado: false, motivo: "destinos inativos" });
     }
-
-    const mensagem = `🔴 ${aval.mensagem}. Verifique se há pedidos travados ou problema na integração.`;
-    await conn.insert(monarqWaOutbox).values(
-      destinos.map((d) => ({
-        waContaId: "monitor",
-        tipo: d.tipo,
-        identificador: d.identificador,
-        mensagem,
-        categoria: "alerta",
-      })),
-    );
     await conn
       .update(indicadoresAlertaCfvConfig)
       .set({ waAlertaEm: cfg.waAlertaEm ?? agora, waUltimoAlertaEm: agora })
       .where(eq(indicadoresAlertaCfvConfig.id, cfg.id));
 
-    return res.json({ ok: true, alerta: true, enviado: true, destinos: destinos.length, timestamp: agora.toISOString() });
+    return res.json({ ok: true, alerta: true, enviado: true, destinos: enviados, timestamp: agora.toISOString() });
   } catch (error) {
     console.error("[IndicadoresAlertaCfv] Handler error:", error);
     return res.status(500).json({ error: error instanceof Error ? error.message : "Unknown error" });

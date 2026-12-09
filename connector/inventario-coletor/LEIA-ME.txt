@@ -5,9 +5,14 @@
 O QUE É
 -------
 Um programinha que lê as informações do computador (nome, patrimônio,
-número de série, MAC, IP, sistema operacional, usuário logado, CPU/RAM e
-monitores conectados) e salva num arquivo JSON dentro da pasta "coletas",
-aqui mesmo no pendrive. Depois é só importar esses arquivos no NetMap.
+número de série, MAC, IP, sistema operacional, usuário logado, fabricante,
+modelo, processador, memória, disco e monitores conectados) e salva num
+arquivo JSON dentro da pasta "coletas", aqui mesmo no pendrive. Depois é só
+importar esses arquivos no NetMap.
+
+O que é hardware (fabricante, modelo, série, processador, memória, disco e
+IP) entra na aba "Ficha técnica" do computador; o resto entra na aba
+"Geral".
 
 Não instala nada e não precisa de permissão de administrador.
 
@@ -42,3 +47,7 @@ OBSERVAÇÕES
   preencher no NetMap depois.
 - Nobreak, estabilizador e leitor de código de barras não são detectáveis
   automaticamente; adicione-os manualmente no NetMap como periféricos.
+- O disco conta só os INTERNOS: o próprio pendrive é ignorado, senão toda
+  coleta viria com um disco a mais que não existe na máquina.
+- Windows 7 é suportado. O tipo do disco (SSD ou HD) é deduzido do modelo,
+  porque a leitura direta desse dado não existe nessa versão do Windows.

@@ -6,12 +6,10 @@ vi.mock('./db', () => ({
   getUserByEmail: vi.fn(),
   createUser: vi.fn(),
   updateUserLastSignIn: vi.fn(),
-  getPendingUsers: vi.fn(),
   getAllUsers: vi.fn(),
-  updateUserApprovalStatus: vi.fn(),
   updateUserRole: vi.fn(),
   deleteUser: vi.fn(),
-  getApprovedUsers: vi.fn(),
+  getUsuariosAtivos: vi.fn(),
 }));
 
 import * as db from './db';
@@ -70,58 +68,8 @@ describe('Authentication System', () => {
       expect(result).toBeNull();
     });
 
-    it('should create user with pending approval status', async () => {
-      const newUser = {
-        name: 'New User',
-        email: 'new@test.com',
-        passwordHash: 'hashedPassword',
-        sector: 'TI',
-        approvalStatus: 'pending' as const,
-      };
-      
-      vi.mocked(db.createUser).mockResolvedValue({
-        id: 1,
-        ...newUser,
-        role: 'user',
-        loginMethod: 'internal',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      } as any);
-      
-      const result = await db.createUser(newUser);
-      expect(result).toBeDefined();
-      expect(result?.approvalStatus).toBe('pending');
-    });
   });
 
-  describe('User Approval', () => {
-    it('should list pending users', async () => {
-      const mockPendingUsers = [
-        { id: 1, name: 'User 1', approvalStatus: 'pending' },
-        { id: 2, name: 'User 2', approvalStatus: 'pending' },
-      ];
-      
-      vi.mocked(db.getPendingUsers).mockResolvedValue(mockPendingUsers as any);
-      
-      const result = await db.getPendingUsers();
-      expect(result).toHaveLength(2);
-      expect(result[0].approvalStatus).toBe('pending');
-    });
-
-    it('should approve user', async () => {
-      vi.mocked(db.updateUserApprovalStatus).mockResolvedValue({ success: true } as any);
-      
-      const result = await db.updateUserApprovalStatus(1, 'approved');
-      expect(result).toBeDefined();
-    });
-
-    it('should reject user', async () => {
-      vi.mocked(db.updateUserApprovalStatus).mockResolvedValue({ success: true } as any);
-      
-      const result = await db.updateUserApprovalStatus(1, 'rejected');
-      expect(result).toBeDefined();
-    });
-  });
 
   describe('User Role Management', () => {
     it('should update user role to admin', async () => {
@@ -145,7 +93,6 @@ describe('Authentication System', () => {
         id: 1,
         email: 'test@test.com',
         passwordHash: await bcrypt.hash('password123', 10),
-        approvalStatus: 'approved',
       };
       
       vi.mocked(db.getUserByEmail).mockResolvedValue(mockUser as any);
@@ -163,7 +110,6 @@ describe('Authentication System', () => {
         id: 1,
         email: 'test@test.com',
         passwordHash: hash,
-        approvalStatus: 'approved',
       };
       
       vi.mocked(db.getUserByEmail).mockResolvedValue(mockUser as any);

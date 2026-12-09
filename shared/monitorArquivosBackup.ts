@@ -10,7 +10,7 @@
  * Fuso fixo SC/SP: o Brasil não tem horário de verão desde 2019, então o offset é -03:00 constante.
  */
 
-import { partesSP } from "./agenda";
+import { partesSP } from "./datas";
 
 export type ManterUnidade = "uteis" | "corridos";
 

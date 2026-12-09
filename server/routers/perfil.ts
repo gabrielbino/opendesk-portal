@@ -5,6 +5,7 @@ import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getUserById, updateUserProfile, updateUserPassword } from "../db";
 import { upsertContato } from "../contatosStore";
+import { problemaNaSenha } from "@shared/senha";
 
 /**
  * Perfil do usuário (auto-serviço) — cada um edita SÓ a si mesmo (escopo em `ctx.user.id`, não é
@@ -61,10 +62,15 @@ export const perfilRouter = router({
     .input(
       z.object({
         currentPassword: z.string().min(1),
-        newPassword: z.string().min(6).max(200),
+        newPassword: z.string().max(200),
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      /* Mesma política do cadastro e da redefinição — senão a troca pelo Perfil viraria a porta
+         por onde se contorna a regra nova. */
+      const problema = problemaNaSenha(input.newPassword);
+      if (problema) throw new TRPCError({ code: "BAD_REQUEST", message: problema });
+
       const user = await getUserById(ctx.user.id);
       if (!user) throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado." });
       if (!user.passwordHash) {

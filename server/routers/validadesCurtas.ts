@@ -1,12 +1,23 @@
 import { z } from "zod";
 import * as XLSX from "xlsx";
 import { ACTIONS, MODULES } from "@shared/permissions";
+import { hojeSP } from "@shared/datas";
+import { celulaDia, larguraDasColunas } from "@shared/planilha";
+import { eansPorCodigo, regioesDe } from "../eanProdutos";
 import { protectedProcedure, router } from "../_core/trpc";
 import { requirePermission } from "../permissionMiddleware";
 import { getValidadesCurtasDashboard } from "../db/validadesCurtas";
 import { syncAllValidadesCurtas, syncValidadesCurtasRegion } from "../validadesCurtasSync";
 import { erpApiConfigurada } from "../erpApi";
-import { BANDAS_CONFIG, type BandaId, type TipoFiltroVC, type RegionView } from "@shared/validadesCurtas";
+import {
+  BANDAS_CONFIG,
+  COLUNAS_EXPORTACAO_VC,
+  ROTULOS_COLUNAS_VC,
+  type BandaId,
+  type ColunaVC,
+  type TipoFiltroVC,
+  type RegionView,
+} from "@shared/validadesCurtas";
 
 const regionViewSchema = z.enum(["SC", "RS", "UNIFICADO"]);
 const tipoFiltroSchema = z.enum([
@@ -72,33 +83,41 @@ export const validadesCurtasRouter = router({
       const selecionados = input.codigos && input.codigos.length ? new Set(input.codigos) : null;
       const itens = selecionados ? dashboard.itens.filter((i) => selecionados.has(i.codigo)) : dashboard.itens;
 
-      const headers = [
-        "Código", "Produto", "Fornecedor", "Comprador", "Est. Total", "Vda. Média",
-        "Vencimento", "Dias até Vencer", "Dias p/ Vender", "Vlr. Risco", "Banda", "Região",
-      ];
-      const rows = itens.map((i) => [
-        i.codigo,
-        i.nomeProduto,
-        i.fornecedor,
-        i.comprador ?? "Não atribuído",
-        i.estoqueAtual,
-        i.vendaMedia,
-        i.vencimentoLote ?? "",
-        i.diasAteVencer,
-        i.diasParaVender >= 99999 ? "∞" : i.diasParaVender,
-        i.valorEmRisco,
-        BANDAS_CONFIG[i.banda].label,
-        i.region,
-      ]);
+      const eans = await eansPorCodigo(regioesDe(input.region), itens.map((i) => i.codigo));
+      /* Cabeçalho e ordem saem do registro compartilhado com a tabela do painel — a planilha diz
+         o que a tela diz. O `Record` obriga a dizer o valor de toda coluna do registro. */
+      const valorDaCelula = (i: (typeof itens)[number]): Record<ColunaVC, unknown> => ({
+        codigo: i.codigo,
+        ean: eans.get(i.codigo) ?? "",
+        nomeProduto: i.nomeProduto,
+        fornecedor: i.fornecedor,
+        comprador: i.comprador ?? "Não atribuído",
+        estoqueAtual: i.estoqueAtual,
+        vendaMedia: i.vendaMedia,
+        codLote: i.codLote ?? "",
+        vencimentoLote: celulaDia(i.vencimentoLote),
+        /* Número, não "12d": na planilha a coluna precisa ordenar e somar. */
+        diasAteVencer: i.diasAteVencer,
+        diasParaVender: i.diasParaVender >= 99999 ? "∞" : i.diasParaVender,
+        valorEmRisco: i.valorEmRisco,
+        banda: BANDAS_CONFIG[i.banda].label,
+        region: i.region,
+      });
+      const headers = COLUNAS_EXPORTACAO_VC.map((c) => ROTULOS_COLUNAS_VC[c]);
+      const rows = itens.map((i) => {
+        const v = valorDaCelula(i);
+        return COLUNAS_EXPORTACAO_VC.map((c) => v[c]);
+      });
 
       const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+      ws["!cols"] = larguraDasColunas(headers, rows, { Produto: 40, Fornecedor: 28 });
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, `Validades ${input.region}`);
       const buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 
       return {
         base64: buffer.toString("base64"),
-        filename: `validades_curtas_${input.region}_${new Date().toISOString().split("T")[0]}.xlsx`,
+        filename: `validades_curtas_${input.region}_${hojeSP()}.xlsx`,
       };
     }),
 

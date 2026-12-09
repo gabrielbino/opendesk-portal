@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { adminProcedure, protectedProcedure, router } from "../_core/trpc";
+import { adminProcedure, router } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { subscriptionsLicenses, subscriptionAttachments } from "../../drizzle/schema";
-import { eq, desc, and, lte, gte, sql } from "drizzle-orm";
+import { eq, desc, and, sql } from "drizzle-orm";
 
 // Input schema for creating/updating subscriptions
 const subscriptionInput = z.object({
@@ -321,10 +321,9 @@ export const subscriptionsRouter = router({
       // Converter base64 para buffer
       const buffer = Buffer.from(input.fileBase64, "base64");
 
-      // Gerar chave única no S3
-      const randomSuffix = Math.random().toString(36).substring(2, 10);
-      const sanitizedName = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const fileKey = `subscriptions/${input.subscriptionId}/${randomSuffix}-${sanitizedName}`;
+      // Chave do servidor, com aleatório de crypto (padrão das rotas de arquivo).
+      const { chaveDeArquivo } = await import("../rotaAutenticada");
+      const fileKey = chaveDeArquivo(`subscriptions/${input.subscriptionId}`, input.fileName);
 
       // Upload para S3
       const { storagePut } = await import("../storage");

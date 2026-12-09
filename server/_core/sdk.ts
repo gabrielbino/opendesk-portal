@@ -23,7 +23,6 @@ function buildCronUser(userInfo: GetUserInfoWithJwtResponse): AuthenticatedUser 
     passwordHash: null,
     loginMethod: "oauth",
     role: "user",
-    approvalStatus: "approved",
     departmentId: null,
     groupId: null,
     permissions: {},
@@ -51,6 +50,15 @@ export type SessionPayload = {
   openId: string;
   appId: string;
   name: string;
+  /**
+   * Versão da sessão, conferida contra `sys_usuarios.tokenVersion` (set/2026). É o que permite
+   * invalidar cookies já emitidos — o JWT dura 1 ano e não havia como revogá-lo.
+   *
+   * ⚠️ **Opcional de propósito.** Cookie emitido antes desta mudança não tem o campo, e `undefined`
+   * é tratado como 0, que é o padrão da coluna. Sem essa tolerância, o deploy teria deslogado o
+   * portal inteiro de uma vez.
+   */
+  tv?: number;
 };
 
 const EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
@@ -214,13 +222,14 @@ class SDKServer {
   async createInternalSessionToken(
     userId: number,
     name: string,
-    options: { expiresInMs?: number } = {}
+    options: { expiresInMs?: number; tokenVersion?: number } = {}
   ): Promise<string> {
     return this.signSession(
       {
         openId: `internal_${userId}`,
         appId: ENV.appId,
         name: name,
+        tv: options.tokenVersion ?? 0,
       },
       options
     );
@@ -239,6 +248,7 @@ class SDKServer {
       openId: payload.openId,
       appId: payload.appId,
       name: payload.name,
+      tv: payload.tv ?? 0,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setExpirationTime(expirationSeconds)
@@ -247,7 +257,7 @@ class SDKServer {
 
   async verifySession(
     cookieValue: string | undefined | null
-  ): Promise<{ openId: string; appId: string; name: string } | null> {
+  ): Promise<{ openId: string; appId: string; name: string; tv: number } | null> {
     if (!cookieValue) {
       console.warn("[Auth] Missing session cookie");
       return null;
@@ -258,7 +268,7 @@ class SDKServer {
       const { payload } = await jwtVerify(cookieValue, secretKey, {
         algorithms: ["HS256"],
       });
-      const { openId, appId, name } = payload as Record<string, unknown>;
+      const { openId, appId, name, tv } = payload as Record<string, unknown>;
 
       if (
         !isNonEmptyString(openId) ||
@@ -273,6 +283,8 @@ class SDKServer {
         openId,
         appId,
         name,
+        /* Cookie anterior a set/2026 não tem `tv`; vale 0, que é o padrão da coluna. */
+        tv: typeof tv === "number" ? tv : 0,
       };
     } catch (error) {
       console.warn("[Auth] Session verification failed", String(error));
@@ -332,16 +344,23 @@ class SDKServer {
         throw ForbiddenError("User not found");
       }
       
-      // Check if user is still approved
-      if (user.approvalStatus !== 'approved') {
-        throw ForbiddenError("User account is not approved");
-      }
-
       // Check if user is enabled
       if (user.enabled === false) {
         throw ForbiddenError("User account is disabled");
       }
-      
+
+      /*
+        Revogação de sessão (set/2026). Redefinir a senha incrementa `tokenVersion`, e todo cookie
+        emitido antes disso passa a ser recusado aqui. Sem esta conferência, trocar a senha não
+        expulsava quem já estava dentro — justamente no caso em que isso mais importa, já que a
+        redefinição costuma ser a resposta a um acesso indevido.
+        ⚠️ Os dois lados caem para 0 quando ausentes: é o que deixou a coluna entrar sem deslogar
+        todo mundo no deploy.
+      */
+      if ((user.tokenVersion ?? 0) !== session.tv) {
+        throw ForbiddenError("Session revoked");
+      }
+
       return user;
     }
 

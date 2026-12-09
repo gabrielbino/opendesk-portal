@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { trpc } from "@/lib/trpc";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { UserAvatarById } from "@/components/UserAvatar";
 
 interface MentionUser {
   id: number;
@@ -18,6 +19,11 @@ interface MentionInputProps {
   className?: string;
   disabled?: boolean;
   rows?: number;
+  /**
+   * Repassado ao `<textarea>` — é por aqui que o Ctrl+V com imagem vira anexo (ver
+   * `useImagensColadas`). Quem trata decide se consome o evento; colar texto segue normal.
+   */
+  onPaste?: (evento: React.ClipboardEvent<HTMLTextAreaElement>) => void;
 }
 
 export default function MentionInput({
@@ -28,6 +34,7 @@ export default function MentionInput({
   className,
   disabled = false,
   rows = 3,
+  onPaste,
 }: MentionInputProps) {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -165,6 +172,7 @@ export default function MentionInput({
         value={value}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
+        onPaste={onPaste}
         placeholder={placeholder}
         className={cn("resize-none", className)}
         disabled={disabled}
@@ -187,9 +195,7 @@ export default function MentionInput({
               onClick={() => insertMention(user)}
               onMouseEnter={() => setSelectedIndex(index)}
             >
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary text-xs font-semibold shrink-0">
-                {user.name?.charAt(0)?.toUpperCase() || "?"}
-              </div>
+              <UserAvatarById userId={user.id} name={user.name} className="h-7 w-7 shrink-0" />
               <div className="flex flex-col items-start min-w-0">
                 <span className="font-medium truncate">{user.name}</span>
                 {user.email && (

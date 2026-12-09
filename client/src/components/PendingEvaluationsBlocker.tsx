@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertTriangle, X, Star, CheckCircle2, Loader2, Clock } from 'lucide-react';
+import { AlertTriangle, Star, CheckCircle2, Loader2, Clock } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { contar } from "@/lib/plural";
 import { trpc } from '@/lib/trpc';
 import { toast } from 'sonner';
 
@@ -69,42 +77,27 @@ export default function PendingEvaluationsBlocker({
 
   const remainingTickets = pendingTickets.filter(t => !completedIds.has(t.id));
 
+  /*
+    Base `ui/dialog` do projeto (set/2026): era overlay `fixed inset-0` a mao em `z-[60]` com
+    `max-h-[85vh]` (o `vh` ignora a barra do navegador no celular) e X proprio.
+  */
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2 }}
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-[60]"
-      >
-        <motion.div
-          initial={{ scale: 0.95, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          exit={{ scale: 0.95, opacity: 0 }}
-          className="bg-card border border-border rounded-xl p-5 md:p-6 w-full max-w-lg max-h-[85vh] overflow-y-auto shadow-2xl"
-        >
-          {/* Header */}
-          <div className="flex items-start gap-3 mb-5">
-            <div className="w-10 h-10 rounded-lg bg-amber-100 flex items-center justify-center shrink-0">
-              <AlertTriangle size={20} className="text-amber-600" />
+    <Dialog open onOpenChange={(aberto) => !aberto && onClose()}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-950">
+                <AlertTriangle size={20} className="text-amber-600 dark:text-amber-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <DialogTitle>Chamados Pendentes de Avaliacao</DialogTitle>
+                <DialogDescription>
+                  Voce possui {contar(remainingTickets.length, "chamado", "chamados")} aguardando
+                  sua validacao. Finalize-os para poder abrir novos chamados.
+                </DialogDescription>
+              </div>
             </div>
-            <div className="flex-1">
-              <h2 className="text-lg font-bold text-foreground">
-                Chamados Pendentes de Avaliacao
-              </h2>
-              <p className="text-sm text-muted-foreground mt-0.5">
-                Voce possui {remainingTickets.length} chamado{remainingTickets.length !== 1 ? 's' : ''} aguardando
-                sua validacao. Finalize-os para poder abrir novos chamados.
-              </p>
-            </div>
-            <button
-              onClick={onClose}
-              className="p-1.5 hover:bg-muted/50 rounded-lg text-muted-foreground hover:text-foreground transition shrink-0"
-            >
-              <X size={18} />
-            </button>
-          </div>
+          </DialogHeader>
 
           {/* Tickets list */}
           <div className="space-y-3">
@@ -239,8 +232,7 @@ export default function PendingEvaluationsBlocker({
               </p>
             </div>
           )}
-        </motion.div>
-      </motion.div>
-    </AnimatePresence>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1,5 +1,6 @@
 import { protectedProcedure, router } from "../_core/trpc";
 import { z } from "zod";
+import { hojeSP } from "@shared/datas";
 import { TRPCError } from "@trpc/server";
 import { getDb, createNotification } from "../db";
 import { userStats, taskComments, taskTemplates, dailyTasks } from "../../drizzle/schema";
@@ -101,7 +102,7 @@ export const gamificationRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       const points = DIFFICULTY_POINTS[input.difficulty || "Normal"] || 10;
-      const today = new Date().toISOString().split("T")[0];
+      const today = hojeSP();
 
       const [existing] = await db.select().from(userStats).where(eq(userStats.userId, ctx.user.id));
 
@@ -274,22 +275,3 @@ export const taskTemplatesRouter = router({
     }),
 });
 
-export const kanbanRouter = router({
-  reorder: protectedProcedure
-    .input(z.object({
-      tasks: z.array(z.object({
-        id: z.number(), order: z.number(),
-        status: z.enum(["Pendente", "Em Andamento", "Concluída"]).optional(),
-      })),
-    }))
-    .mutation(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      for (const task of input.tasks) {
-        const updateData: Record<string, any> = { order: task.order, updatedAt: Date.now() };
-        if (task.status) updateData.status = task.status;
-        await db.update(dailyTasks).set(updateData).where(eq(dailyTasks.id, task.id));
-      }
-      return { success: true };
-    }),
-});

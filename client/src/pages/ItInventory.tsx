@@ -1,4 +1,6 @@
 import { useState, useMemo } from "react";
+import { contar, plural } from "@/lib/plural";
+import { PAGE_CONTAINER_X } from "@/components/pageContainer";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -90,7 +92,7 @@ export default function ItInventory() {
 
       {/* ── Header ── */}
       <header className="shrink-0 bg-[var(--background)]">
-        <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] px-4 py-3 sm:px-6 lg:px-8">
+        <div className={`${PAGE_CONTAINER_X} py-3`}>
           <PanelHeader
             onBack={() => setLocation("/dashboard")}
             backLabel="Portal"
@@ -124,7 +126,7 @@ export default function ItInventory() {
       {/* ── Body ── */}
       {activeTab === "mapa" ? (
         <div className="min-h-0 flex-1">
-          <div className="mx-auto h-full max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] px-4 py-4 sm:px-6 lg:px-8">
+          <div className={`${PAGE_CONTAINER_X} h-full py-4`}>
             <div className="h-full overflow-hidden rounded-xl border border-border">
               <MapaInventario />
             </div>
@@ -132,7 +134,7 @@ export default function ItInventory() {
         </div>
       ) : (
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
-        <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] mx-auto">
+        <div className={`${PAGE_CONTAINER_X} py-5 sm:py-6`}>
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -273,7 +275,8 @@ export default function ItInventory() {
                 ) : (
                   <>
                     <p className="text-xs text-muted-foreground">
-                      {items.length} equipamento{items.length !== 1 ? "s" : ""} encontrado{items.length !== 1 ? "s" : ""}
+                      {contar(items.length, "equipamento", "equipamentos")}{" "}
+                      {plural(items.length, "encontrado", "encontrados")}
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                       {items.map((item, index) => {

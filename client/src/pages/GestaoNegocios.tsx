@@ -1,4 +1,4 @@
-import { Building2, FileSignature, Briefcase, Fish, Tv, Users, Boxes } from 'lucide-react';
+import { Building2, FileSignature, Briefcase, Fish, Tv, Users, Boxes, Calculator, ShoppingCart, Tags } from 'lucide-react';
 import ModuleHub from '@/components/templates/ModuleHub';
 import type { SubmoduleConfig } from '@/components/templates/ModuleHub';
 
@@ -37,7 +37,7 @@ const submodules: SubmoduleConfig[] = [
     id: 'compradores',
     permissionKey: 'COMPRADORES',
     name: 'Compradores',
-    description: 'Cadastro de compradores e vínculo de marcas (base para o foco por comprador nos painéis)',
+    description: 'Cadastro de compradores e vínculo de marcas',
     icon: <Users size={24} />,
     path: '/compradores',
     color: 'from-teal-500 to-teal-600',
@@ -45,17 +45,44 @@ const submodules: SubmoduleConfig[] = [
   {
     id: 'monitor-tv',
     permissionKey: 'MONITOR_TV',
-    name: 'Monitor TV',
-    description: 'Playlists de rotação dos painéis modo TV para o monitor do comercial',
+    name: 'Monitor',
+    description: 'Playlists de rotação dos painéis modo TV',
     icon: <Tv size={24} />,
     path: '/monitor/playlists',
     color: 'from-violet-500 to-violet-600',
   },
   {
+    id: 'precificador',
+    permissionKey: 'PRECIFICADOR',
+    name: 'Formação de Preço',
+    description: 'Precificação e cotação de produtos',
+    icon: <Calculator size={24} />,
+    path: '/precificador',
+    color: 'from-emerald-500 to-emerald-600',
+  },
+  {
+    id: 'mapa-compras',
+    permissionKey: 'MAPA_COMPRAS',
+    name: 'Mapa de Compras',
+    description: 'Sugestão de pedido por fornecedor: média de venda, curva ABCD e cobertura',
+    icon: <ShoppingCart size={24} />,
+    path: '/mapa-compras',
+    color: 'from-lime-500 to-green-600',
+  },
+  {
+    id: 'fornecedores',
+    permissionKey: 'FORNECEDORES_CLASSIFICACAO',
+    name: 'Classificação de Fornecedores',
+    description: 'Categoria de cada produto para o repasse: fornecedor, sugestão pelo NCM e curadoria',
+    icon: <Tags size={24} />,
+    path: '/negocios/fornecedores',
+    color: 'from-indigo-500 to-violet-600',
+  },
+  {
     id: 'pescador',
     permissionKey: 'PESCADOR',
     name: 'Pescador',
-    description: 'Painel comercial Clamed SC: triagem de produtos, pedidos eletrônicos e histórico de preço',
+    description: 'Painel comercial Alfa SC: triagem de produtos, pedidos eletrônicos e histórico de preço',
     icon: <Fish size={24} />,
     path: '/pescador',
     color: 'from-blue-500 to-cyan-600',

@@ -1,4 +1,4 @@
-import { BarChart3, Building2, Send, Users2 } from 'lucide-react';
+import { BarChart3, Building2, PackageX, Send, Users2 } from 'lucide-react';
 import ModuleHub from '@/components/templates/ModuleHub';
 import type { SubmoduleConfig } from '@/components/templates/ModuleHub';
 
@@ -20,6 +20,15 @@ const submodules: SubmoduleConfig[] = [
     icon: <Users2 size={24} />,
     path: '/comercial/associativismo',
     color: 'from-indigo-500 to-indigo-600',
+  },
+  {
+    id: 'pedidos-cortados',
+    permissionKey: 'COMERCIAL_PEDIDOS_CORTADOS',
+    name: 'Pedidos Cortados',
+    description: 'Busca por CNPJ os pedidos com corte parcial ou total, com os itens e o motivo de cada rejeição',
+    icon: <PackageX size={24} />,
+    path: '/comercial/pedidos-cortados',
+    color: 'from-rose-500 to-rose-600',
   },
   {
     id: 'envio-parcial',

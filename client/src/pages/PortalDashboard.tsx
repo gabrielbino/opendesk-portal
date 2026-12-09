@@ -1,4 +1,6 @@
 import { useAuth } from '@/_core/hooks/useAuth';
+import { contar } from "@/lib/plural";
+import { PAGE_MAX_W } from "@/components/pageContainer";
 import { trpc } from '@/lib/trpc';
 import { useLocation } from 'wouter';
 import { useState } from 'react';
@@ -11,7 +13,9 @@ import {
   LayoutDashboard,
   ChevronRight,
   BarChart3,
-  Shield,
+  FileSpreadsheet,
+  Landmark,
+  Settings,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { hasModulePermission, hasAnyChildPermission, MODULES } from '@shared/permissions';
@@ -71,6 +75,15 @@ export default function PortalDashboard() {
       color: 'from-slate-700 to-slate-800',
       accent: 'bg-slate-50 border-slate-200 text-slate-700',
     },
+    {
+      id: 'relatorios',
+      name: 'Relatórios',
+      description: 'Extrações sob demanda, por período',
+      icon: <FileSpreadsheet size={22} />,
+      path: '/relatorios',
+      color: 'from-teal-600 to-teal-700',
+      accent: 'bg-teal-50 border-teal-200 text-teal-700',
+    },
   ];
 
   const adminModules = user?.role === 'admin' ? [
@@ -78,10 +91,10 @@ export default function PortalDashboard() {
       id: 'admin',
       name: 'Administração',
       description: 'Gestão do sistema',
-      icon: <Shield size={22} />,
+      icon: <Settings size={22} />,
       path: '/admin',
-      color: 'from-rose-600 to-rose-700',
-      accent: 'bg-rose-50 border-rose-200 text-rose-700',
+      color: 'from-slate-600 to-slate-700',
+      accent: 'bg-slate-50 border-slate-200 text-slate-700',
     },
   ] : [];
 
@@ -94,6 +107,10 @@ export default function PortalDashboard() {
     // "Indicadores" também é hub: visível se o usuário tem QUALQUER submódulo dele.
     if (m.id === 'indicadores') {
       return hasAnyChildPermission(user, 'Indicadores');
+    }
+    // "Relatórios" idem — relatório novo entra pela PERMISSION_TREE e o card aparece sozinho.
+    if (m.id === 'relatorios') {
+      return hasAnyChildPermission(user, 'Relatórios');
     }
     const key = m.id.toUpperCase() as keyof typeof MODULES;
     const perm = MODULES[key];
@@ -115,7 +132,7 @@ export default function PortalDashboard() {
 
       {/* ── Main Content ── */}
       <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        <div className="max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] mx-auto">
+        <div className={`${PAGE_MAX_W} mx-auto`}>
 
           {/* ── Welcome Banner ── */}
           <motion.div
@@ -124,7 +141,9 @@ export default function PortalDashboard() {
             transition={{ duration: 0.4 }}
             className="mb-6 sm:mb-8"
           >
-            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-blue-700 via-blue-600 to-blue-500 p-5 sm:p-7 shadow-lg">
+            {/* Gradiente = as duas cores da assinatura (navy → azul-aço), pelos tokens `--brand*`
+                de index.css. Nada de azul hardcoded aqui: trocar a marca é trocar o token. */}
+            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-brand-dark via-brand to-brand-light p-5 sm:p-7 shadow-lg">
               {/* Decorative circles */}
               <div className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/10 pointer-events-none" />
               <div className="absolute -bottom-12 right-20 w-56 h-56 rounded-full bg-white/10 pointer-events-none" />
@@ -138,7 +157,7 @@ export default function PortalDashboard() {
                     {user?.name?.split(' ')[0] || 'Usuário'}
                   </h1>
                   <p className="text-white/70 text-sm mt-1 hidden sm:block">
-                    OpenDesk — Sistema Integrado de Gestão Corporativa
+                    OPENDESK — Sistema Integrado de Gestão Corporativa
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -172,7 +191,7 @@ export default function PortalDashboard() {
                   Módulos
                 </h2>
                 <span className="text-xs text-muted-foreground">
-                  {filteredItems.length} {filteredItems.length === 1 ? 'disponível' : 'disponíveis'}
+                  {contar(filteredItems.length, "disponível", "disponíveis")}
                 </span>
               </div>
 
@@ -254,7 +273,7 @@ export default function PortalDashboard() {
 
       {/* ── Footer ── */}
       <footer className="border-t border-border/50 px-4 sm:px-6 lg:px-8 py-3">
-        <div className="max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div className={`${PAGE_MAX_W} mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground`}>
           <span>OpenDesk — Portal Corporativo</span>
           <span>© {new Date().getFullYear()} Todos os direitos reservados</span>
         </div>

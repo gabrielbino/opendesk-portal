@@ -17,6 +17,8 @@
 import { getDb } from "../db";
 import { validadesCurtasItens } from "../../drizzle/schema";
 import { and, eq, lte, sql } from "drizzle-orm";
+import { diasEntre, ehDiaIso, hojeSP, somarDias } from "@shared/datas";
+import { dataSql } from "./sqlAgregados";
 import { getValidadesCurtasParams } from "./parametros";
 import { getMapaMarcaComprador } from "./compradores";
 import { normMarcaKey } from "./marcaAliases";
@@ -31,10 +33,6 @@ import type {
 import { BANDAS_ORDER, VC_COMPRADOR_NAO_ATRIBUIDO } from "@shared/validadesCurtas";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-function diffDays(from: Date, to: Date): number {
-  return Math.floor((to.getTime() - from.getTime()) / (1000 * 60 * 60 * 24));
-}
 
 function classificarBanda(
   diasAteVencer: number,
@@ -74,12 +72,9 @@ async function fetchItensDoDb(
   const db = await getDb();
   if (!db) return [];
 
-  // Data limite: hoje + teto dias
-  const hoje = new Date();
-  hoje.setHours(0, 0, 0, 0);
-  const limite = new Date(hoje);
-  limite.setDate(limite.getDate() + tetoMaxDias);
-  const limiteStr = limite.toISOString().split("T")[0];
+  /* Data limite: hoje + teto dias, no calendário de SP. Com `setHours`/`toISOString` a VM (UTC)
+     avançava o "hoje" às 21h de Brasília e o limite andava um dia (set/2026). */
+  const limiteStr = somarDias(hojeSP(), tetoMaxDias);
 
   // Construir condição de região
   const regionCondition =
@@ -120,8 +115,8 @@ function processarProdutos(
   rows: VCRow[],
   params: Awaited<ReturnType<typeof getValidadesCurtasParams>>
 ): ItemValidadeCurta[] {
-  const hoje = new Date();
-  hoje.setHours(0, 0, 0, 0);
+  /* "Hoje" de SP: dias até vencer é conta de CALENDÁRIO — vencimento é um dia, não um instante. */
+  const hoje = hojeSP();
 
   const teto = params.VC_ATENCAO_ATE;
   const janelaRisco = params.VC_JANELA_RISCO_DIAS;
@@ -139,10 +134,9 @@ function processarProdutos(
   for (const p of rows) {
     if (!p.vencimentoLote) continue;
 
-    const dataVenc = new Date(p.vencimentoLote + "T00:00:00");
-    if (isNaN(dataVenc.getTime())) continue;
+    if (!ehDiaIso(p.vencimentoLote)) continue;
 
-    const mtv = diffDays(hoje, dataVenc); // Dias até vencer (pode ser negativo = já vencido)
+    const mtv = diasEntre(hoje, p.vencimentoLote); // Dias até vencer (pode ser negativo = já vencido)
 
     // Regra de entrada: MtV < TETO
     if (mtv >= teto) continue;
@@ -170,6 +164,7 @@ function processarProdutos(
       vendaMedia: p.vendaMedia,
       valorEstoqueCusto: p.valorEstoqueCusto,
       comprador: null, // enriquecido depois (lente marca→comprador)
+      codLote: p.codLote,
       vencimentoLote: p.vencimentoLote,
       diasAteVencer: mtv,
       diasParaVender: dpv === Infinity ? 99999 : Math.round(dpv),
@@ -235,12 +230,10 @@ async function getUltimaAtualizacaoMs(regionView: RegionView): Promise<number | 
   if (!db) return null;
   const cond = regionView === "UNIFICADO" ? undefined : eq(validadesCurtasItens.region, regionView);
   const [row] = await db
-    .select({ max: sql<string | null>`MAX(${validadesCurtasItens.syncedAt})` })
+    .select({ max: dataSql(sql`MAX(${validadesCurtasItens.syncedAt})`) })
     .from(validadesCurtasItens)
     .where(cond);
-  if (!row?.max) return null;
-  const t = new Date(row.max).getTime();
-  return Number.isNaN(t) ? null : t;
+  return row?.max?.getTime() ?? null;
 }
 
 // ─── Filtros (multi-seleção) ────────────────────────────────────────────────

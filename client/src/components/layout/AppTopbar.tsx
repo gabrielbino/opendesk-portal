@@ -1,5 +1,4 @@
 import { useLocation } from "wouter";
-import { BarChart3 } from "lucide-react";
 
 import NotificationBell from "@/components/NotificationBell";
 import UserMenu from "./UserMenu";
@@ -8,6 +7,14 @@ import UserMenu from "./UserMenu";
  * Barra global (app bar) do portal — persistente em todas as telas autenticadas (via AppLayout).
  * Marca clicável → tela inicial · sino de notificações · menu do usuário. Não confundir com o
  * PanelHeader (cabeçalho contextual de cada página: voltar/título/ações).
+ *
+ * A marca é a **assinatura oficial** (`/logo-opendesk-dashboard.svg`), que já traz símbolo + "OPENDESK"
+ * — por isso não há mais ícone montado em código nem o texto "OPENDESK" ao lado. "Portal Corporativo"
+ * segue como complemento, só a partir do `md`.
+ *
+ * 🔜 Modo escuro: este arquivo é a versão para fundo claro (o SVG embute um PNG, então não dá para
+ * recolorir por CSS). Quando o tema escuro entrar, aponte a variante escura aqui — é o único ponto
+ * que renderiza a marca na área autenticada.
  */
 export default function AppTopbar() {
   const [, setLocation] = useLocation();
@@ -21,10 +28,16 @@ export default function AppTopbar() {
           className="flex shrink-0 items-center gap-3 rounded-lg px-1 py-1 transition-colors hover:bg-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Ir para a tela inicial"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-blue-700 shadow-sm">
-            <BarChart3 size={16} className="text-white" />
-          </span>
-          <span className="hidden text-base font-bold tracking-tight text-foreground sm:block">OpenDesk</span>
+          {/* Altura fixa e largura automática preservam a proporção da assinatura (~4,3:1).
+              Um degrau menor no mobile para sobrar espaço ao sino + menu do usuário. */}
+          <img
+            src="/logo-opendesk-dashboard.svg"
+            alt="OPENDESK"
+            className="h-7 w-auto sm:h-8"
+            /* Marca do topo: carrega junto com a tela, sem lazy. */
+            fetchPriority="high"
+            decoding="async"
+          />
           <span className="hidden text-xs text-muted-foreground md:block">Portal Corporativo</span>
         </button>
 

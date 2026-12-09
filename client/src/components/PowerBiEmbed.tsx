@@ -9,7 +9,16 @@ export interface PowerBiEmbedProps {
   title: string;
   /** Subtítulo (opcional; escondido no mobile). */
   subtitle?: string;
-  /** URL de embed público do Power BI (publish-to-web). */
+  /**
+   * URL de embed do Power BI. Duas formas circulam, e elas **não se comportam igual**:
+   *
+   * - `app.powerbi.com/view?r=<token>` — **Publicar na web**: anônimo, abre para qualquer pessoa
+   *   com a permissão do portal. É o que Cortes, Áreas de Atuação e IQVIA usam;
+   * - `app.powerbi.com/reportEmbed?reportId=…&autoAuth=true&ctid=…` — **Incorporar para a
+   *   organização**: exige que quem abre esteja logado no tenant Microsoft e tenha acesso ao
+   *   relatório. A permissão do portal decide quem vê o card; o conteúdo ainda depende da conta
+   *   Microsoft de cada um, e o login silencioso do `autoAuth` depende de cookie de terceiro.
+   */
   embedUrl: string;
   /** Ícone no header (lucide). */
   icon: ReactNode;
@@ -66,13 +75,25 @@ export default function PowerBiEmbed({
       {/* Iframe — ocupa a altura restante */}
       <main className="min-h-0 flex-1 p-2 sm:p-4">
         <div className="relative h-full w-full overflow-hidden rounded-lg border border-border bg-black/5">
-          <iframe
-            title={`${title} (Power BI)`}
-            src={embedUrl}
-            className="absolute inset-0 h-full w-full"
-            allowFullScreen
-            loading="lazy"
-          />
+          {embedUrl ? (
+            <iframe
+              title={`${title} (Power BI)`}
+              src={embedUrl}
+              className="absolute inset-0 h-full w-full"
+              allowFullScreen
+              loading="lazy"
+            />
+          ) : (
+            /* Sem URL configurada (caso da demonstração): explica em vez de mostrar um quadro vazio. */
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center">
+              <ExternalLink className="h-6 w-6 text-muted-foreground" />
+              <p className="text-sm font-medium">Relatório Power BI não configurado</p>
+              <p className="max-w-md text-xs text-muted-foreground">
+                Esta tela incorpora um relatório do Power BI publicado pela empresa. Defina a URL de
+                incorporação na variável de build indicada no código da página para exibi-lo aqui.
+              </p>
+            </div>
+          )}
         </div>
       </main>
     </div>

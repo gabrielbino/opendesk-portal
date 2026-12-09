@@ -5,10 +5,16 @@ import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { registerStorageProxy, registerLocalStorage } from "./storageProxy";
+import { registerRepassesArquivo } from "../repassesArquivo";
 import { registerUploadRoute } from "../uploadRoute";
 import uploadAttachmentRouter from "../uploadAttachment";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
+import { criarContextoCliente } from "./trpcCliente";
+import { clienteRouter } from "../routers/cliente";
+import { ENDPOINT_CLIENTE } from "@shared/portalCliente";
+import { registrarSeparacaoPorHost } from "../portalClienteHost";
+import { registrarCabecalhosDeSeguranca, registrarRelatorioCsp } from "../cabecalhosSeguranca";
 import { serveStatic, setupVite } from "./vite";
 import { ENV } from "./env";
 import {
@@ -41,6 +47,11 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  /* Primeira coisa: pelo endereço dos clientes só passa o portal do cliente (docs/portal-externo.md). */
+  registrarSeparacaoPorHost(app);
+  /* Logo em seguida, antes de qualquer rota: nosniff, moldura, HSTS (server/cabecalhosSeguranca.ts). */
+  registrarCabecalhosDeSeguranca(app);
+  registrarRelatorioCsp(app);
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -217,8 +228,10 @@ async function startServer() {
   registerParcialBridge(app);
   registerMonitorArquivosBridge(app);
 
-  // File upload route
+  // Anexos de chamado e de projeto (escopo conferido; a chave é do servidor)
   registerUploadRoute(app);
+  // PDF dos contratos de repasse (upload + download, com permissão do módulo)
+  registerRepassesArquivo(app);
   // Attachment upload route
   app.use('/api', uploadAttachmentRouter);
   // Scheduled task handlers (must be before Vite/static fallthrough)
@@ -227,9 +240,6 @@ async function startServer() {
 
   const { dataFreshnessCheckHandler } = await import("../scheduledDataFreshnessCheck");
   app.post("/api/scheduled/data-freshness-check", dataFreshnessCheckHandler);
-
-  const { wwebjsVersionCheckHandler } = await import("../scheduledWwebjsVersionCheck");
-  app.post("/api/scheduled/wwebjs-version-check", wwebjsVersionCheckHandler);
 
   const { superestocadosVendasSyncHandler } = await import("../scheduledSuperestocadosVendasSync");
   app.post("/api/scheduled/superestocados-vendas-sync", superestocadosVendasSyncHandler);
@@ -243,8 +253,9 @@ async function startServer() {
   const { rupturasSyncHandler } = await import("../scheduledRupturasSync");
   app.post("/api/scheduled/rupturas-sync", rupturasSyncHandler);
 
-  const { pescadorSyncHandler } = await import("../scheduledPescadorSync");
+  const { pescadorSyncHandler, pescadorPedidosSyncHandler } = await import("../scheduledPescadorSync");
   app.post("/api/scheduled/pescador-sync", pescadorSyncHandler);
+  app.post("/api/scheduled/pescador-pedidos-sync", pescadorPedidosSyncHandler);
 
   const { compradoresMarcasSyncHandler } = await import("../scheduledCompradoresMarcasSync");
   app.post("/api/scheduled/compradores-marcas-sync", compradoresMarcasSyncHandler);
@@ -254,6 +265,37 @@ async function startServer() {
 
   const { indicadoresAlertaCfvHandler } = await import("../scheduledIndicadoresAlertaCfv");
   app.post("/api/scheduled/indicadores-alerta-cfv", indicadoresAlertaCfvHandler);
+  const { indicadoresAvisoRecebimentoHandler } = await import("../scheduledIndicadoresAvisoRecebimento");
+  app.post("/api/scheduled/indicadores-aviso-recebimento", indicadoresAvisoRecebimentoHandler);
+
+  const { parcialAtualizarHandler } = await import("../scheduledParcialAtualizar");
+  app.post("/api/scheduled/parcial-atualizar", parcialAtualizarHandler);
+
+  const { pedidosCortadosMonitorHandler } = await import("../scheduledPedidosCortadosMonitor");
+  app.post("/api/scheduled/pedidos-cortados-monitor", pedidosCortadosMonitorHandler);
+
+  const { layoutsIntegracaoAvisoHandler } = await import("../scheduledLayoutsIntegracaoAviso");
+  app.post("/api/scheduled/layouts-integracao-aviso", layoutsIntegracaoAvisoHandler);
+
+  const { infraestruturaAvisoHandler } = await import("../scheduledInfraestruturaAviso");
+  app.post("/api/scheduled/infraestrutura-aviso", infraestruturaAvisoHandler);
+
+  const { cadastroFiscalAlertaHandler } = await import("../scheduledCadastroFiscalAlerta");
+  app.post("/api/scheduled/cadastro-fiscal-alerta", cadastroFiscalAlertaHandler);
+  const { fornecedoresAlertaHandler } = await import("../scheduledFornecedoresAlerta");
+  app.post("/api/scheduled/fornecedores-classificacao-alerta", fornecedoresAlertaHandler);
+
+  const { precificadorRetencaoHandler } = await import("../scheduledPrecificadorRetencao");
+  app.post("/api/scheduled/precificador-retencao", precificadorRetencaoHandler);
+
+  const { chatRetencaoHandler } = await import("../scheduledChatRetencao");
+  app.post("/api/scheduled/chat-retencao", chatRetencaoHandler);
+
+  const { repassesPdfsOrfaosHandler } = await import("../scheduledRepassesPdfsOrfaos");
+  app.post("/api/scheduled/repasses-pdfs-orfaos", repassesPdfsOrfaosHandler);
+
+  const { backupRemotoHandler } = await import("../scheduledBackupRemoto");
+  app.post("/api/scheduled/backup-remoto", backupRemotoHandler);
 
   // tRPC API
   app.use(
@@ -261,6 +303,15 @@ async function startServer() {
     createExpressMiddleware({
       router: appRouter,
       createContext,
+    })
+  );
+  /* Portal do Cliente: roteador e contexto PRÓPRIOS — o contexto interno nunca lê o cookie do
+     cliente, e vice-versa. No hostname externo basta expor este caminho (docs/portal-externo.md). */
+  app.use(
+    ENDPOINT_CLIENTE,
+    createExpressMiddleware({
+      router: clienteRouter,
+      createContext: criarContextoCliente,
     })
   );
   // development mode uses Vite, production mode uses static files
@@ -280,57 +331,12 @@ async function startServer() {
   server.listen(port, () => {
     console.log(`Server running on http://localhost:${port}/`);
     
-    // Schedule daily backup at 2 AM
-    scheduleDailyBackup();
   });
 }
 
-/**
- * Schedules daily backup at 2 AM (S3 + GitHub)
+/*
+ * O backup do banco é o mysqldump diário da VM + a cópia remota no R2 (job agendado
+ * `backup-remoto`). O agendador embutido das 02:00 (backups JSON no storage e no GitHub) saiu em
+ * set/2026 — ver docs/backup-remoto.md.
  */
-function scheduleDailyBackup() {
-  const now = new Date();
-  const next2AM = new Date(now);
-  next2AM.setHours(2, 0, 0, 0);
-  
-  // If 2 AM has already passed today, schedule for tomorrow
-  if (next2AM <= now) {
-    next2AM.setDate(next2AM.getDate() + 1);
-  }
-  
-  const msUntilNext2AM = next2AM.getTime() - now.getTime();
-  
-  console.log(`[Backup] Next automatic backup scheduled for ${next2AM.toLocaleString('pt-BR')}`);
-  
-  const runAllBackups = async () => {
-    // S3 Backup
-    try {
-      const { runDailyBackup } = await import('../cronBackup');
-      await runDailyBackup();
-    } catch (error) {
-      console.error('[Backup] Error running S3 backup:', error);
-    }
-    
-    // GitHub Backup
-    try {
-      const { runGitHubBackup } = await import('../githubBackup');
-      const result = await runGitHubBackup();
-      if (result.success) {
-        console.log(`[Backup] GitHub backup completed: ${result.message}`);
-      } else {
-        console.error(`[Backup] GitHub backup failed: ${result.message}`);
-      }
-    } catch (error) {
-      console.error('[Backup] Error running GitHub backup:', error);
-    }
-  };
-  
-  setTimeout(async () => {
-    await runAllBackups();
-    
-    // Schedule next backup (24 hours later)
-    setInterval(runAllBackups, 24 * 60 * 60 * 1000); // 24 hours
-  }, msUntilNext2AM);
-}
-
 startServer().catch(console.error);

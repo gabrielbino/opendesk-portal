@@ -11,7 +11,14 @@ function ScrollArea({
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
-      className={cn("relative", className)}
+      /*
+        ⚠️ `overflow-hidden` é OBRIGATÓRIO aqui e tinha se perdido em relação ao shadcn original.
+        O Viewport do Radix é `size-full` e NÃO recorta sozinho: sem o clip na raiz, conteúdo mais
+        alto que a caixa **transborda visivelmente** em vez de rolar. No chat isso aparecia só
+        depois de algumas mensagens — a última escapava por cima do campo de digitar, fora do
+        painel (set/2026). Vale para todo `ScrollArea` do portal, não só o do chat.
+      */
+      className={cn("relative overflow-hidden", className)}
       {...props}
     >
       <ScrollAreaPrimitive.Viewport

@@ -136,11 +136,22 @@ export function getFrozenColumnKeys(viewportWidth: number): StickyColumnKey[] {
   return ["codigo"];
 }
 
-export function buildStickyColumnLayout(frozenColumnKeys: StickyColumnKey[]): StickyColumnLayout {
+/**
+ * Monta o layout das colunas: largura + `left` + se está congelada.
+ *
+ * ⚠️ O `left` é **derivado** (soma corrente das larguras anteriores congeladas), nunca o `left`
+ * escrito em `STICKY_COLUMNS` — aquele é resíduo do esboço e ninguém lê. É isso que permite a
+ * **largura ajustável** (set/2026): passe `larguras` com o que o operador arrastou e as colunas
+ * seguintes se reposicionam sozinhas. Sem larguras, valem as do registro.
+ */
+export function buildStickyColumnLayout(
+  frozenColumnKeys: StickyColumnKey[],
+  larguras?: Partial<Record<StickyColumnKey, number>>,
+): StickyColumnLayout {
   let currentLeft = SELECTION_COLUMN_WIDTH;
 
   return STICKY_COLUMN_ORDER.reduce((layout, columnKey) => {
-    const columnWidth = STICKY_COLUMNS[columnKey].width;
+    const columnWidth = larguras?.[columnKey] ?? STICKY_COLUMNS[columnKey].width;
     const sticky = frozenColumnKeys.includes(columnKey);
 
     layout[columnKey] = {

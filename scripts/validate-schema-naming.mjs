@@ -33,6 +33,9 @@ const VALID_PREFIXES = [
   'compras_',      // Compras
   'estoque_',      // Estoque
   'dev_',          // Desenvolvimento
+  'relatorios_',   // Relatórios
+  'externo_',      // Portal do Cliente (contas fora de sys_usuarios)
+  'gn_',           // Gestão de Negócios (marcas, classificação de fornecedores)
 ];
 
 // Tabelas de sistema que são exceção (ex: migrations do Drizzle)

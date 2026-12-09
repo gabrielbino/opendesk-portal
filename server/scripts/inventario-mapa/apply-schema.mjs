@@ -89,6 +89,38 @@ async function main() {
     );
     console.log("  ✓ inventario_mapa_equipamentos");
 
+    /*
+      Ficha técnica (set/2026) — colunas acrescentadas depois que a tabela já existia, por isso
+      entram uma a uma com checagem (MySQL 8 não tem "ADD COLUMN IF NOT EXISTS"). São os campos
+      que o coletor do pendrive já lia da máquina e que a importação descartava.
+    */
+    console.log("\n→ Ficha técnica (hardware)");
+    for (const [coluna, definicao] of [
+      ["fabricante", "VARCHAR(120) NULL"],
+      ["modelo", "VARCHAR(160) NULL"],
+      ["serial", "VARCHAR(120) NULL"],
+      ["processador", "VARCHAR(160) NULL"],
+      ["memoriaGB", "INT NULL"],
+      ["disco", "VARCHAR(120) NULL"],
+      ["ipv4", "VARCHAR(45) NULL"],
+      ["coletadoEm", "BIGINT NULL"],
+    ]) {
+      const [rows] = await conn.execute(
+        `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inventario_mapa_equipamentos'
+            AND COLUMN_NAME = ?`,
+        [coluna],
+      );
+      if (Number(rows[0]?.n) > 0) {
+        console.log(`  • ${coluna} já existe`);
+      } else {
+        await conn.execute(
+          `ALTER TABLE \`inventario_mapa_equipamentos\` ADD COLUMN \`${coluna}\` ${definicao}`,
+        );
+        console.log(`  ✓ ${coluna} adicionada`);
+      }
+    }
+
     console.log("\n✓ Schema do Mapa de Inventário aplicado com sucesso.");
   } catch (err) {
     console.error("\n✗ Falha:", err.message);

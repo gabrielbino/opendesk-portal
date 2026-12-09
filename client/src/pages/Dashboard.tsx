@@ -1,18 +1,16 @@
 import { useAuth } from '@/_core/hooks/useAuth';
+import { PAGE_CONTAINER_X } from "@/components/pageContainer";
 import { trpc } from '@/lib/trpc';
 import { useLocation, useRoute } from 'wouter';
 
 import {
   Plus, Search, Filter, Loader2,
-  LayoutGrid, List, Star, MessageSquare,
-  Headphones, ChevronDown, ChevronUp,
+  LayoutGrid, List, Star, MessageSquare, BarChart3,
+  ChevronDown, ChevronUp,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import TicketsList from '@/components/TicketsList';
-import ChatBoxWithQueue from '@/components/ChatBoxWithQueue';
-import OperatorPanel from '@/components/OperatorPanel';
-import AdminChatView from '@/components/AdminChatView';
 import OnlineOperators from '@/components/OnlineOperators';
 import CreateTicketModal from '@/components/CreateTicketModal';
 import PendingEvaluationsBlocker from '@/components/PendingEvaluationsBlocker';
@@ -21,8 +19,23 @@ import { TicketKanbanBoard } from '@/components/TicketKanbanBoard';
 import PanelHeader from '@/components/PanelHeader';
 import { TicketViewProvider } from '@/contexts/TicketViewContext';
 import TicketEvaluations from './TicketEvaluations';
+import AvaliacoesChat from '@/components/AvaliacoesChat';
+import SuporteIndicadores from '@/components/suporte/SuporteIndicadores';
 import PendingEvaluationsNotification from '@/components/PendingEvaluationsNotification';
 import { useState, useEffect } from 'react';
+import { ACTIONS, hasPermission, MODULES } from '@shared/permissions';
+import FiltrosChamadosBar from '@/components/suporte/FiltrosChamados';
+import IntervaloDataFilter from '@/components/IntervaloDataFilter';
+import {
+  contarFiltrosAtivos,
+  INTERVALO_VAZIO,
+  temIntervalo,
+  type FiltrosChamado,
+  type IntervaloData,
+} from '@shared/suporteFiltros';
+
+/** Abas do painel de Suporte. */
+type TabSuporte = 'tickets' | 'indicadores' | 'evaluations';
 
 // Type for ticket from database
 export type Ticket = {
@@ -49,44 +62,79 @@ export type Ticket = {
 
 export default function Dashboard() {
   const { user } = useAuth();
+  /* Visão geral dos indicadores + feedbacks nominais: permissão, não role (admin já herda). */
+  const podeVerIndicadores = hasPermission(user, MODULES.SUPORTE_INDICADORES, ACTIONS.READ);
+  /* A rota aceita quem tem só a folha de Indicadores, então a aba Chamados é condicional. */
+  const podeVerChamados = hasPermission(user, MODULES.SUPORTE, ACTIONS.READ);
   const [, setLocation] = useLocation();
   const [match, params] = useRoute('/suporte/:id');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showPendingBlocker, setShowPendingBlocker] = useState(false);
-  const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
+  /*
+    O chamado aberto é guardado pelo ID, não como objeto: o objeto era um retrato da lista no
+    instante do clique, e a modal seguia mostrando o status de quando abriu mesmo depois de ele
+    mudar — inclusive ao reabrir a partir de uma lista ainda velha.
+  */
+  const [chamadoAbertoId, setChamadoAbertoId] = useState<number | null>(null);
+  const utils = trpc.useUtils();
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
-  const [filters, setFilters] = useState({
-    status: '',
-    priority: '',
-    departmentId: undefined as number | undefined,
-  });
-  const [showChat, setShowChat] = useState(false);
-  const [chatMinimized, setChatMinimized] = useState(false);
-  const [showOperatorPanel, setShowOperatorPanel] = useState(false);
-  const [adminChat, setAdminChat] = useState<{ conversationId: number; queueId: number; userName: string } | null>(null);
+  /* Multi-seleção derivada do registro `DIMENSOES_FILTRO` — os 3 `<select>` de valor único
+     viraram checkbox, e "responsável"/"categoria" entraram de graça junto. */
+  const [filtros, setFiltros] = useState<FiltrosChamado>({});
+  const [intervalo, setIntervalo] = useState<IntervaloData>(INTERVALO_VAZIO);
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
-  const [tabMode, setTabMode] = useState<'tickets' | 'evaluations'>('tickets');
+  /* Abre na 1ª aba que a pessoa pode ver — diretor só com Indicadores não cai numa aba vazia. */
+  const [tabMode, setTabMode] = useState<TabSuporte>(podeVerChamados ? 'tickets' : 'indicadores');
 
-  const { data: tickets = [], isLoading, refetch } = trpc.tickets.list.useQuery({
-    status: filters.status || undefined,
-    priority: filters.priority || undefined,
-    departmentId: filters.departmentId,
-    search: searchQuery || undefined,
-  });
+  const { data: tickets = [], isLoading, refetch } = trpc.tickets.list.useQuery(
+    {
+      search: searchQuery || undefined,
+      filtros,
+      intervalo: temIntervalo(intervalo) ? intervalo : undefined,
+    },
+    /* `tickets.list` exige `MODULES.SUPORTE` no servidor: sem a folha, a consulta voltaria
+       FORBIDDEN e encheria a tela de erro para quem só vem ver indicadores. */
+    { enabled: podeVerChamados },
+  );
 
+  /*
+    `/suporte/:id` (link de notificação) abre a modal UMA vez, quando o endereço muda. Antes a
+    lista de chamados estava nas dependências: cada recarga — digitar na busca, voltar à aba —
+    reabria a modal que a pessoa tinha acabado de fechar.
+  */
   useEffect(() => {
-    if (match && params?.id) {
-      const ticketId = parseInt(params.id, 10);
-      const ticket = tickets.find(t => t.id === ticketId);
-      if (ticket) setSelectedTicket(ticket);
-    }
-  }, [match, params?.id, tickets]);
+    if (!match || !params?.id) return;
+    const id = parseInt(params.id, 10);
+    if (Number.isFinite(id)) setChamadoAbertoId(id);
+  }, [match, params?.id]);
+
+  /* O chamado vem do SERVIDOR, por id: chega com o status gravado e abre mesmo quando a busca
+     ou um filtro o esconde da lista. A linha da lista serve só para a modal abrir sem esperar. */
+  const { data: chamadoDoServidor } = trpc.tickets.getById.useQuery(
+    { id: chamadoAbertoId ?? 0 },
+    { enabled: chamadoAbertoId != null && podeVerChamados },
+  );
+  const chamadoAberto: Ticket | null =
+    chamadoAbertoId == null
+      ? null
+      : (chamadoDoServidor ?? tickets.find((t) => t.id === chamadoAbertoId) ?? null);
+
+  const abrirChamado = (ticket: Ticket) => setChamadoAbertoId(ticket.id);
+  /* Fechar também tira o id do endereço: senão o F5 (ou a próxima recarga) reabriria a modal. */
+  const fecharChamado = () => {
+    setChamadoAbertoId(null);
+    if (match) setLocation('/suporte');
+  };
+
+  /* Opções reusadas dos Indicadores: mesma fonte, já sem atendente desabilitado. Só quem tem a
+     permissão recebe — sem ela a barra cai para os eixos que não dependem do banco. */
+  const { data: opcoesFiltro } = trpc.suporteIndicadores.opcoes.useQuery(undefined, {
+    enabled: podeVerIndicadores,
+    staleTime: 5 * 60_000,
+  });
 
   const { data: announcements = [] } = trpc.announcements.list.useQuery();
-  const { data: departments = [] } = trpc.departments.list.useQuery(undefined, {
-    enabled: user?.role === 'admin',
-  });
   const { data: adminUsers = [] } = trpc.users.listAdmins.useQuery(undefined, {
     enabled: user?.role === 'admin',
   });
@@ -116,19 +164,30 @@ export default function Dashboard() {
     toast.success('Chamado criado com sucesso!');
   };
 
-  const handleTicketUpdated = () => { refetch(); };
+  const handleTicketUpdated = () => {
+    refetch();
+    if (chamadoAbertoId != null) utils.tickets.getById.invalidate({ id: chamadoAbertoId });
+  };
 
 
-  const activeFiltersCount = [filters.status, filters.priority, filters.departmentId].filter(Boolean).length;
+  const activeFiltersCount = contarFiltrosAtivos(filtros) + (temIntervalo(intervalo) ? 1 : 0);
 
   return (
     <TicketViewProvider>
-      {/* ── Full-viewport shell ── */}
-      <div className="flex flex-col h-[calc(100vh-3.5rem)] w-full overflow-hidden bg-[var(--background)]">
+      {/*
+        Página de rolagem NORMAL, como todos os outros painéis do projeto: uma barra só, e o
+        cabeçalho sobe junto com o conteúdo.
+        ⚠️ Aqui havia um shell de viewport (`h-[calc(100vh-3.5rem)]` + `overflow-hidden` com o
+        corpo em `overflow-y-auto`). Ele criava uma SEGUNDA barra de rolagem aninhada e prendia a
+        navegação no topo — o conteúdo era cortado a seco na borda do scroll, no meio do título
+        do cartão. Quem precisa de altura própria é a TABELA/kanban (via `max-h` + o
+        `DATA_TABLE_SHELL`), não a página. Não reintroduza o shell aqui.
+      */}
+      <div className="w-full bg-[var(--background)]">
 
         {/* ── Header ── */}
-        <header className="shrink-0 bg-[var(--background)]">
-          <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] px-4 py-3 sm:px-6 lg:px-8">
+        <header className="bg-[var(--background)]">
+          <div className={`${PAGE_CONTAINER_X} py-3`}>
             <PanelHeader
               onBack={() => setLocation('/dashboard')}
               backLabel="Portal"
@@ -136,37 +195,49 @@ export default function Dashboard() {
               title="Suporte"
               subtitle="Help Desk"
               color="blue2"
-              tabs={
-                user?.role === 'admin'
-                  ? [
-                      { value: 'tickets', label: 'Chamados', icon: <LayoutGrid size={14} /> },
-                      { value: 'evaluations', label: 'Avaliações', icon: <Star size={14} /> },
-                    ]
-                  : undefined
-              }
+              tabs={[
+                ...(podeVerChamados
+                  ? [{ value: 'tickets', label: 'Chamados', icon: <LayoutGrid size={14} /> }]
+                  : []),
+                { value: 'indicadores', label: 'Indicadores', icon: <BarChart3 size={14} /> },
+                /* Avaliações traz os feedbacks nominais — segue a permissão de Indicadores,
+                   não o role, para diretor ver sem virar admin do portal. */
+                ...(podeVerIndicadores
+                  ? [{ value: 'evaluations', label: 'Avaliações', icon: <Star size={14} /> }]
+                  : []),
+              ]}
               activeTab={tabMode}
-              onTabChange={(v) => setTabMode(v as 'tickets' | 'evaluations')}
-              tabsClassName="sm:max-w-xs"
+              onTabChange={(v) => setTabMode(v as TabSuporte)}
+              tabsClassName="sm:max-w-md"
             />
           </div>
         </header>
 
         {/* ── Body: scrollable main ── */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden">
-          <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] mx-auto">
+        <div>
+          <div className={`${PAGE_CONTAINER_X} py-5 sm:py-6`}>
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3 }}
             >
 
-              {/* ── Evaluations Tab ── */}
-              {user?.role === 'admin' && tabMode === 'evaluations' && (
-                <TicketEvaluations />
+              {/* ── Indicadores Tab ── */}
+              {tabMode === 'indicadores' && <SuporteIndicadores />}
+
+              {/* ── Evaluations Tab ──
+                  Duas avaliações, dois blocos: a do CHAMADO (por setor) e a do CHAT (por
+                  atendente). Medem coisas diferentes e por isso não viram um número só — mas
+                  respondem à mesma pergunta do gestor, então dividem a aba em vez de uma terceira. */}
+              {podeVerIndicadores && tabMode === 'evaluations' && (
+                <div className="space-y-8">
+                  <TicketEvaluations />
+                  <AvaliacoesChat />
+                </div>
               )}
 
               {/* ── Tickets Tab ── */}
-              {tabMode === 'tickets' && (
+              {podeVerChamados && tabMode === 'tickets' && (
                 <div className="space-y-4">
 
                   {/* Page header */}
@@ -266,62 +337,27 @@ export default function Dashboard() {
                         className="overflow-hidden"
                       >
                         <div className="rounded-xl border border-border bg-card p-4">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                            <div>
-                              <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Status</label>
-                              <select
-                                value={filters.status}
-                                onChange={e => setFilters({ ...filters, status: e.target.value })}
-                                className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/50 transition-all"
-                              >
-                                <option value="">Todos</option>
-                                <option value="Novos">Novos</option>
-                                <option value="Em Andamento">Em Andamento</option>
-                                <option value="Pendente Cliente">Pendente Cliente</option>
-                                <option value="Em Análise">Em Análise</option>
-                                <option value="Pendente ERP">Pendente ERP</option>
-                                <option value="Resolvido / Aguardando Validação">Resolvido</option>
-                                <option value="Concluído">Concluído</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Prioridade</label>
-                              <select
-                                value={filters.priority}
-                                onChange={e => setFilters({ ...filters, priority: e.target.value })}
-                                className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/50 transition-all"
-                              >
-                                <option value="">Todas</option>
-                                <option value="Baixa">Baixa</option>
-                                <option value="Média">Média</option>
-                                <option value="Alta">Alta</option>
-                                <option value="Crítica">Crítica</option>
-                              </select>
-                            </div>
-                            {user?.role === 'admin' && (
-                              <div>
-                                <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Setor</label>
-                                <select
-                                  value={filters.departmentId?.toString() || ''}
-                                  onChange={e => setFilters({ ...filters, departmentId: e.target.value ? parseInt(e.target.value) : undefined })}
-                                  className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/50 transition-all"
-                                >
-                                  <option value="">Todos</option>
-                                  {departments.map((dept: any) => (
-                                    <option key={dept.id} value={dept.id}>{dept.name}</option>
-                                  ))}
-                                </select>
-                              </div>
-                            )}
-                          </div>
-                          {activeFiltersCount > 0 && (
-                            <button
-                              onClick={() => setFilters({ status: '', priority: '', departmentId: undefined })}
-                              className="mt-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
-                            >
-                              Limpar filtros
-                            </button>
-                          )}
+                          {/*
+                            Barra PADRÃO compartilhada com a visão geral dos Indicadores: varre
+                            `DIMENSOES_FILTRO`, então dimensão nova aparece aqui sozinha. Os
+                            rótulos seguem o vocabulário DESTA tela — a coluna se chama
+                            "Responsável" na tabela de chamados e "Atendente" nos indicadores.
+                          */}
+                          <FiltrosChamadosBar
+                            filtros={filtros}
+                            onChange={setFiltros}
+                            opcoes={opcoesFiltro}
+                            rotulos={{ atendentes: 'Responsável' }}
+                            extra={
+                              <IntervaloDataFilter
+                                valor={intervalo}
+                                onChange={setIntervalo}
+                                triggerClassName="w-full sm:w-[190px]"
+                              />
+                            }
+                            extraAtivo={temIntervalo(intervalo)}
+                            onLimparExtra={() => setIntervalo(INTERVALO_VAZIO)}
+                          />
                         </div>
                       </motion.div>
                     )}
@@ -337,12 +373,12 @@ export default function Dashboard() {
                       <TicketKanbanBoard
                         tickets={tickets}
                         adminUsers={adminUsers.map((admin: any) => ({ id: admin.id, name: admin.name }))}
-                        onSelectTicket={setSelectedTicket}
+                        onSelectTicket={abrirChamado}
                       />
                     </div>
                   ) : (
                     <>
-                      <TicketsList tickets={tickets} onSelectTicket={setSelectedTicket} />
+                      <TicketsList tickets={tickets} onSelectTicket={abrirChamado} />
                       {tickets.length === 0 && !isLoading && (
                         <div className="flex flex-col items-center justify-center py-16 text-center">
                           <div className="w-14 h-14 rounded-2xl bg-muted flex items-center justify-center mb-4">
@@ -382,64 +418,20 @@ export default function Dashboard() {
           }}
         />
       )}
-      {selectedTicket && (
+      {chamadoAberto && (
         <TicketDetailModal
-          ticket={selectedTicket}
-          onClose={() => setSelectedTicket(null)}
+          key={chamadoAberto.id}
+          ticket={chamadoAberto}
+          onClose={fecharChamado}
           onUpdate={handleTicketUpdated}
         />
       )}
 
-      {/* ── Floating Action Buttons ── */}
-      {!showChat && (
-        <button
-          onClick={() => setShowChat(true)}
-          className="fixed bottom-6 right-6 z-50 bg-primary hover:opacity-90 text-primary-foreground p-4 rounded-full shadow-lg hover:scale-105 active:scale-95 transition-all"
-          title="Abrir Chat de Suporte"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m3 21 1.9-5.7a8.5 8.5 0 1 1 3.8 3.8z"/>
-          </svg>
-        </button>
-      )}
-      {user?.role === 'admin' && (
-        <button
-          onClick={() => setShowOperatorPanel(true)}
-          className="fixed bottom-6 right-24 z-50 bg-violet-600 hover:bg-violet-700 text-white p-4 rounded-full shadow-lg hover:scale-105 active:scale-95 transition-all"
-          title="Painel de Atendimento"
-        >
-          <Headphones size={20} />
-        </button>
-      )}
-
-      {/* ── Chat / Operator / Admin Chat ── */}
-      {showChat && (
-        <ChatBoxWithQueue
-          onClose={() => setShowChat(false)}
-          minimized={chatMinimized}
-          onToggleMinimize={() => setChatMinimized(!chatMinimized)}
-          className="shadow-2xl"
-        />
-      )}
-      {showOperatorPanel && (
-        <OperatorPanel
-          isOpen={showOperatorPanel}
-          onClose={() => setShowOperatorPanel(false)}
-          onChatAccepted={(conversationId, queueId, userName) => {
-            setShowOperatorPanel(false);
-            setAdminChat({ conversationId, queueId, userName });
-          }}
-        />
-      )}
-      {adminChat && (
-        <AdminChatView
-          conversationId={adminChat.conversationId}
-          queueId={adminChat.queueId}
-          userName={adminChat.userName}
-          onClose={() => setAdminChat(null)}
-          onComplete={() => setAdminChat(null)}
-        />
-      )}
+      {/*
+        O chat de suporte SAIU daqui (set/2026): vive em `AppLayout` (`ChatSuporteGlobal`), para
+        existir em toda tela do portal — quem precisa de ajuda no Superestocados não deve ter de
+        vir até o Suporte para pedir. Manter uma cópia local daria dois chats na mesma tela.
+      */}
 
       <PendingEvaluationsNotification />
     </TicketViewProvider>

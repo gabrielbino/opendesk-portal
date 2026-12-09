@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 
+import { PRIORIDADE_ALERTA, useAlertaPrioritario } from "./useAlertaPrioritario";
+
 /**
  * Enquanto `active` = true, chama a atenção na ABA do navegador: pisca o TÍTULO (alterna com
  * `message`) e o FAVICON (um ponto colorido com "!"). Restaura tudo ao desativar/desmontar.
@@ -38,10 +40,21 @@ function faviconPonto({ fill, stroke }: FaviconColor): string {
   return c.toDataURL("image/png");
 }
 
-export function useTabAlert(active: boolean, message = "⚠ Alerta", faviconColor: FaviconColor = FAVICON_AMBAR): void {
+export function useTabAlert(
+  active: boolean,
+  message = "⚠ Alerta",
+  faviconColor: FaviconColor = FAVICON_AMBAR,
+  /**
+   * Precedência quando há mais de um alerta ao mesmo tempo — **maior vence** e só o vencedor pinta
+   * a aba (ver `useAlertaPrioritario`). Sem isto, dois alertas ativos piscavam mensagens diferentes
+   * no mesmo título e, ao sair, cada um restaurava um valor que o outro já tinha trocado.
+   */
+  prioridade: number = PRIORIDADE_ALERTA.mensagem,
+): void {
   const { fill, stroke } = faviconColor;
+  const dono = useAlertaPrioritario(active, prioridade);
   useEffect(() => {
-    if (!active || typeof document === "undefined") return;
+    if (!dono || typeof document === "undefined") return;
 
     const tituloOriginal = document.title;
     let link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
@@ -70,5 +83,5 @@ export function useTabAlert(active: boolean, message = "⚠ Alerta", faviconColo
         link.href = hrefOriginal;
       }
     };
-  }, [active, message, fill, stroke]);
+  }, [dono, message, fill, stroke]);
 }

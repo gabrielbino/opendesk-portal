@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertCircle, X, CheckCircle, Clock } from 'lucide-react';
+import { contar, plural } from "@/lib/plural";
+import { useLocation } from 'wouter';
 import { trpc } from '@/lib/trpc';
 import { toast } from 'sonner';
 
@@ -14,6 +16,7 @@ interface PendingTicket {
 }
 
 export default function PendingEvaluationsNotification() {
+  const [, setLocation] = useLocation();
   const [isOpen, setIsOpen] = useState(false);
   const [hasShown, setHasShown] = useState(false);
 
@@ -35,9 +38,14 @@ export default function PendingEvaluationsNotification() {
     setIsOpen(false);
   };
 
+  /*
+    ⚠️ Este handler só fechava o aviso — o comentário dizia "the parent component should handle
+    navigation", e nenhum pai fazia isso. Na prática o clique era um beco sem saída: o chamado
+    não abria, e o aviso voltava no refresh seguinte.
+  */
   const handleTicketClick = (ticketId: number) => {
-    // The parent component should handle navigation
     handleClose();
+    setLocation(`/suporte/${ticketId}`);
   };
 
   return (
@@ -58,7 +66,8 @@ export default function PendingEvaluationsNotification() {
                 </div>
                 <div>
                   <h3 className="font-semibold text-foreground text-sm">Chamados Aguardando Avaliação</h3>
-                  <p className="text-xs text-amber-200">{pendingTickets.length} chamado{pendingTickets.length !== 1 ? 's' : ''} pendente{pendingTickets.length !== 1 ? 's' : ''}</p>
+                  <p className="text-xs text-amber-200">{contar(pendingTickets.length, "chamado", "chamados")}{" "}
+                    {plural(pendingTickets.length, "pendente", "pendentes")}</p>
                 </div>
               </div>
               <button

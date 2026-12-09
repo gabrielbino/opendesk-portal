@@ -11,8 +11,8 @@
  * mesma necessidade (o Envio de Parcial pode migrar para cá no futuro).
  *
  * Decisões (ver docs/monitor-arquivos-handoff.md):
- *  - Fuso FIXO America/Sao_Paulo — o portal roda em UTC no Manus, mas a regra de negócio
- *    é sempre hora local de SC/RS.
+ *  - Fuso FIXO America/Sao_Paulo, via `shared/datas.ts` (fonte única do calendário do negócio —
+ *    a VM roda em UTC, mas a regra é sempre hora local de SC/RS).
  *  - SEM feriado: a agenda é só dias-da-semana + horário (combinado com o time).
  *  - `horaFim` é EXCLUSIVO no topo da hora: janela [horaInicio:00, horaFim:00). Ex.: 8→18
  *    = ativo das 08:00 às 17:59:59. Para 24h use horaInicio=0, horaFim=24.
@@ -20,7 +20,7 @@
  * O componente de UI equivalente é client/src/components/AgendaConfig.tsx.
  */
 
-export const AGENDA_TZ = "America/Sao_Paulo";
+import { partesSP } from "./datas";
 
 /** Configuração de janela de operação. `diasSemana`: 0=domingo … 6=sábado (padrão JS getDay). */
 export type Agenda = {
@@ -45,41 +45,35 @@ export const DIAS_SEMANA_NOME = [
   "Sábado",
 ] as const;
 
-/** Mapeia o weekday "short" en-GB (Mon..Sun) para o índice 0=dom … 6=sáb. */
-const WD_INDEX: Record<string, number> = {
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-};
+/**
+ * DIAS DA SEMANA DE UM AVISO (nov/2026, aviso de recebimento e aviso dos Layouts Integração): os dias
+ * em que o aviso manda mensagem. No banco, `NULL` = todos os dias — é o valor dos avisos criados
+ * antes da escolha existir, e por isso "todos marcados" também se grava como `NULL`.
+ */
+export const TODOS_OS_DIAS = [0, 1, 2, 3, 4, 5, 6];
 
-/** Partes de data/hora no fuso de São Paulo (dia da semana como índice 0–6). */
-export function partesSP(date: Date = new Date()) {
-  const p = new Intl.DateTimeFormat("en-GB", {
-    timeZone: AGENDA_TZ,
-    weekday: "short",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  })
-    .formatToParts(date)
-    .reduce((acc, x) => ((acc[x.type] = x.value), acc), {} as Record<string, string>);
-  // Intl pode devolver "24" para meia-noite em alguns runtimes; normaliza para 0.
-  const hora = Number(p.hour) % 24;
-  return {
-    ano: Number(p.year),
-    mes: Number(p.month),
-    dia: Number(p.day),
-    hora,
-    minuto: Number(p.minute),
-    diaSemana: WD_INDEX[p.weekday] ?? 0,
-  };
+/** Os dias gravados como lista para a tela: `NULL`/vazio vira todos. */
+export function diasOuTodos(dias: number[] | null | undefined): number[] {
+  return dias && dias.length ? dias : TODOS_OS_DIAS;
+}
+
+/** Os dias escolhidos como vão ao banco: válidos, sem repetição, ordenados; os 7 viram `NULL`. */
+export function diasParaGravar(dias: number[]): number[] | null {
+  const limpos = Array.from(new Set(dias.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))).sort((a, b) => a - b);
+  return limpos.length === TODOS_OS_DIAS.length ? null : limpos;
+}
+
+/** O aviso manda mensagem neste instante? Pelo dia da semana em SP; `NULL`/vazio = todos os dias. */
+export function avisaNoDia(dias: number[] | null | undefined, quando: Date = new Date()): boolean {
+  return diasOuTodos(dias).includes(partesSP(quando).diaSemana);
+}
+
+/** "todos os dias" · "seg a sex" · "sáb, dom" — para a lista de avisos. */
+export function descreverDias(dias: number[] | null | undefined): string {
+  const d = diasOuTodos(dias);
+  if (d.length === 7) return "todos os dias";
+  if (d.join() === "1,2,3,4,5") return "seg a sex";
+  return d.map((n) => DIAS_SEMANA_LABEL[n].toLowerCase()).join(", ");
 }
 
 /** Normaliza uma agenda vinda do banco (JSON) para valores seguros. */
@@ -109,41 +103,6 @@ export function estaAtivoAgora(agenda: Partial<Agenda> | null | undefined, quand
   if (!a.diasSemana.includes(diaSemana)) return false;
   const minutoDoDia = hora * 60 + minuto;
   return minutoDoDia >= a.horaInicio * 60 && minutoDoDia < a.horaFim * 60;
-}
-
-/**
- * Offset (ms) entre o horário de parede de São Paulo e o UTC no instante `d`. SP fica ATRÁS do
- * UTC (hoje fixo em -03:00, sem horário de verão desde 2019), então o valor é negativo. Calculado
- * via Intl para não hard-codar o fuso — se o Brasil voltar a ter DST, continua correto.
- */
-function offsetSPms(d: Date): number {
-  const p = new Intl.DateTimeFormat("en-CA", {
-    timeZone: AGENDA_TZ,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  })
-    .formatToParts(d)
-    .reduce((acc, x) => ((acc[x.type] = x.value), acc), {} as Record<string, string>);
-  const asUTC = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute), Number(p.second));
-  return asUTC - d.getTime();
-}
-
-/**
- * Instante (Date UTC) correspondente ao horário de PAREDE de HOJE em São Paulo `hora:minuto`.
- * O "hoje" é o dia do calendário SP do instante `agora`. Usado no modo 'geracao' para materializar
- * o horário limite (deadline) do dia — "a lista deveria estar gerada até tal hora".
- */
-export function instanteSP(agora: Date, hora: number, minuto: number): Date {
-  const { ano, mes, dia } = partesSP(agora);
-  const off = offsetSPms(agora);
-  const h = Math.min(23, Math.max(0, Math.trunc(hora)));
-  const m = Math.min(59, Math.max(0, Math.trunc(minuto)));
-  return new Date(Date.UTC(ano, mes - 1, dia, h, m, 0) - off);
 }
 
 /** "HH:MM" de um horário de parede (hora:minuto já em fuso SP). Ex.: (8, 0) → "08:00". */

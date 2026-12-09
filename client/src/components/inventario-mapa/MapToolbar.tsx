@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { toast } from "sonner";
 import {
@@ -8,6 +8,7 @@ import {
 import {
   SETOR_CORES, SETOR_TAMANHO_PADRAO, AREA_CORES, AREA_TAMANHO_PADRAO,
 } from "@shared/inventarioMapa";
+import { contar, plural } from "@/lib/plural";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -17,7 +18,7 @@ import { createEmptyEquipment } from "./lib/emptyEquipment";
 import { generateId } from "./lib/ids";
 import { exportProjectJson, importProjectJson } from "./lib/projectJson";
 import { parseColetas, coletaToEquipment } from "./lib/coletaImport";
-import { exportExcel, exportPdf, exportDocx } from "./lib/reportExport";
+import { ExportarRelatorioDialog, type FormatoRelatorio } from "./dialogs/ExportarRelatorioDialog";
 
 const NOME_PROJETO = "inventario";
 
@@ -30,6 +31,7 @@ export function MapToolbar() {
   const { screenToFlowPosition } = useReactFlow();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [relatorio, setRelatorio] = useState<FormatoRelatorio | null>(null);
   const coletasInputRef = useRef<HTMLInputElement | null>(null);
 
   const centroDoMapa = () => {
@@ -75,9 +77,7 @@ export function MapToolbar() {
 
   const handleExport = (formato: "json" | "excel" | "pdf" | "docx") => {
     if (formato === "json") exportProjectJson(snapshot(), NOME_PROJETO);
-    else if (formato === "excel") exportExcel(equipments, setores, areas, NOME_PROJETO);
-    else if (formato === "pdf") exportPdf(equipments, setores, areas, NOME_PROJETO);
-    else if (formato === "docx") void exportDocx(equipments, setores, areas, NOME_PROJETO);
+    else setRelatorio(formato);
   };
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -112,11 +112,14 @@ export function MapToolbar() {
 
     if (coletas.length) {
       addEquipments(coletas.map((c, i) => coletaToEquipment(c, i)));
-      toast.success(`${coletas.length} computador(es) importado(s) — arraste-os para os setores`);
+      toast.success(
+        `${contar(coletas.length, "computador", "computadores")} ` +
+          `${plural(coletas.length, "importado", "importados")} — arraste-os para os setores`,
+      );
     }
     if (falhas.length) {
       toast.error(
-        `Não foi possível ler ${falhas.length} arquivo(s): ${falhas.join(", ")}. ` +
+        `Não foi possível ler ${contar(falhas.length, "arquivo", "arquivos")}: ${falhas.join(", ")}. ` +
           `Verifique se é um .json válido gerado pelo coletor.`,
       );
     } else if (!coletas.length) {
@@ -190,6 +193,15 @@ export function MapToolbar() {
           </DropdownMenuContent>
         </DropdownMenu>
 
+        <ExportarRelatorioDialog
+          open={relatorio !== null}
+          onOpenChange={(v) => !v && setRelatorio(null)}
+          formatoInicial={relatorio ?? "pdf"}
+          equipments={equipments}
+          setores={setores}
+          areas={areas}
+          nome={NOME_PROJETO}
+        />
         <input ref={fileInputRef} type="file" accept="application/json" hidden onChange={handleFileChange} />
         <input ref={coletasInputRef} type="file" accept="application/json,.json" multiple hidden onChange={handleColetasChange} />
       </div>

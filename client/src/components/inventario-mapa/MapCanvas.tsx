@@ -270,7 +270,13 @@ export function MapCanvas({ maximized, onToggleMaximize }: MapCanvasProps) {
         />
       </ReactFlow>
 
-      {selectedEquipment && panelAnchor && (
+      {/*
+        O cartão do equipamento SAI DE CENA enquanto a modal de edição (ou a de exclusão) está
+        aberta. No desktop ele ficava atrás; no celular, onde o cartão é uma folha que sobe do
+        rodapé, os dois disputavam a tela e o formulário aparecia cortado por baixo dele.
+        Ao fechar a modal o cartão volta — agora com os dados salvos.
+      */}
+      {selectedEquipment && panelAnchor && !editingEquipment && !deletingId && (
         <EquipmentPanel
           equipment={selectedEquipment}
           anchor={panelAnchor}

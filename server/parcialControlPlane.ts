@@ -11,6 +11,8 @@
  */
 
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { diaSP, inicioDoDia, instanteSP, partesSP, somarDias } from "@shared/datas";
+import { qrAindaVale } from "@shared/parcialQr";
 import { getDb } from "./db";
 import {
   parcialContatoEnvios,
@@ -359,7 +361,15 @@ export async function getQr() {
     .from(parcialQr)
     .where(eq(parcialQr.id, 1))
     .limit(1);
-  return rows[0] ?? null;
+  const linha = rows[0] ?? null;
+  if (!linha) return null;
+  /* QR vencido é PIOR que QR ausente: a tela decide o estado pela presença dele
+     ("havendo QR, está aguardando pareamento"), então um código morto faz o portal
+     pedir pareamento de um bot que já está conectado e enviando. Quem limpa o registro
+     é o evento `authenticated` do bot, e ele não chega quando o pareamento acontece
+     pelo terminal da VM — que é justamente o caminho de recuperação. Ver shared/parcialQr.ts. */
+  if (linha.dataUrl && !qrAindaVale(linha.ts)) return { ...linha, dataUrl: null };
+  return linha;
 }
 
 /* ─── Imagem (por envio) ────────────────────────────────────────────────── */
@@ -393,33 +403,13 @@ export async function getImagem(envioId: number) {
   return rows[0] ?? null;
 }
 
-/* ─── Cálculo do próximo envio (server-side) ──────────────────────────── */
-
-const TZ = "America/Sao_Paulo";
-
-/** Retorna partes de data/hora no fuso de São Paulo. */
-function partesSP(date = new Date()) {
-  const p = new Intl.DateTimeFormat("en-GB", {
-    timeZone: TZ,
-    weekday: "short",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  })
-    .formatToParts(date)
-    .reduce((acc, x) => ((acc[x.type] = x.value), acc), {} as Record<string, string>);
-  return {
-    ano: Number(p.year),
-    mes: Number(p.month),
-    dia: Number(p.day),
-    hora: Number(p.hour),
-    minuto: Number(p.minute),
-    diaSemana: p.weekday, // "Mon".."Sun"
-  };
-}
+/* ─── Cálculo do próximo envio (server-side) ────────────────────────────
+ *
+ * Calendário de São Paulo via shared/datas.ts (set/2026). Antes havia aqui uma CÓPIA local do
+ * `partesSP` (sem normalizar o "24" que o Intl devolve à meia-noite) e o horário-alvo saía de
+ * reinterpretar `toLocaleString("en-US", { timeZone })` no fuso do runtime — funcionava por
+ * coincidência de formato, e é o padrão que a trava de fuso passou a proibir.
+ */
 
 /** Dia (1-31) do último dia ÚTIL (seg-sex) do mês. */
 function ultimoDiaUtilDoMes(ano: number, mes: number) {
@@ -428,85 +418,47 @@ function ultimoDiaUtilDoMes(ano: number, mes: number) {
   return d.getUTCDate();
 }
 
-/** Verifica se um dia da semana ("Mon".."Sun") é dia útil. */
-function isDiaUtil(wd: string) {
-  return wd !== "Sat" && wd !== "Sun";
-}
-
-/** Retorna o weekday string para um Date no fuso SP. */
-function weekdaySP(date: Date): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short" }).format(date);
-}
+/** 0 = domingo … 6 = sábado. */
+const ehDiaUtil = (diaSemana: number) => diaSemana !== 0 && diaSemana !== 6;
 
 /**
  * Calcula o próximo horário de envio para um envio, baseado nos horários configurados.
- * Retorna um Date UTC representando o próximo disparo.
+ * Retorna o instante (UTC) do próximo disparo — hoje, se ainda houver horário, senão no próximo
+ * dia útil. `agora` existe para teste.
  */
-export function calcularProximoEnvio(envio: {
-  horaInicio: number;
-  horaFim: number;
-  horariosPadrao: number[] | null;
-  pausado: boolean;
-}): Date | null {
+export function calcularProximoEnvio(
+  envio: {
+    horaInicio: number;
+    horaFim: number;
+    horariosPadrao: number[] | null;
+    pausado: boolean;
+  },
+  agora: Date = new Date(),
+): Date | null {
   if (envio.pausado) return null;
 
-  const agora = new Date();
-  const { ano, mes, dia, hora, minuto, diaSemana } = partesSP(agora);
   const horarios = envio.horariosPadrao ?? [11, 13, 15, 17, 19, 20];
 
-  // Gera lista de horários para hoje
+  /** No último dia útil do mês o envio é de hora em hora; nos outros, a grade configurada. */
   function horariosParaDia(d: number, m: number, a: number): number[] {
     if (d === ultimoDiaUtilDoMes(a, m)) {
-      // Último dia útil: hora em hora de horaInicio a horaFim
       const lista: number[] = [];
       for (let h = envio.horaInicio; h <= envio.horaFim; h++) lista.push(h);
       return lista;
     }
-    return [...horarios].sort((a, b) => a - b);
+    return [...horarios].sort((x, y) => x - y);
   }
 
-  // Tenta encontrar o próximo horário hoje
-  if (isDiaUtil(diaSemana)) {
-    const horasHoje = horariosParaDia(dia, mes, ano);
-    const horaAtual = hora * 60 + minuto;
-    for (const h of horasHoje) {
-      if (h * 60 > horaAtual) {
-        // Próximo envio é hoje às h:00 BRT
-        // Converter para UTC: criar a data em SP e ajustar
-        const target = new Date(
-          agora.toLocaleString("en-US", { timeZone: TZ }).replace(/,.*/, "") +
-            ` ${String(h).padStart(2, "0")}:00:00`,
-        );
-        // Abordagem mais robusta: calcular offset
-        const spNow = new Date(agora.toLocaleString("en-US", { timeZone: TZ }));
-        const offsetMs = agora.getTime() - spNow.getTime();
-        const targetUTC = new Date(target.getTime() + offsetMs);
-        return targetUTC;
-      }
+  /* Hoje e os 7 dias seguintes — sempre cai num dia útil. */
+  const hoje = diaSP(agora);
+  for (let i = 0; i <= 7; i++) {
+    const noDia = new Date(inicioDoDia(somarDias(hoje, i)));
+    const { ano, mes, dia, diaSemana } = partesSP(noDia);
+    if (!ehDiaUtil(diaSemana)) continue;
+    for (const h of horariosParaDia(dia, mes, ano)) {
+      const alvo = instanteSP(noDia, h, 0);
+      if (alvo.getTime() > agora.getTime()) return alvo;
     }
-  }
-
-  // Não há mais horários hoje — buscar o próximo dia útil
-  const candidate = new Date(agora);
-  for (let i = 0; i < 7; i++) {
-    candidate.setDate(candidate.getDate() + 1);
-    const wd = weekdaySP(candidate);
-    if (!isDiaUtil(wd)) continue;
-
-    // Encontrou o próximo dia útil
-    const pCandidate = partesSP(candidate);
-    const horasNoDia = horariosParaDia(pCandidate.dia, pCandidate.mes, pCandidate.ano);
-    if (horasNoDia.length === 0) continue;
-
-    const primeiraHora = horasNoDia[0];
-    // Construir a data no fuso SP e converter para UTC
-    const spNow = new Date(candidate.toLocaleString("en-US", { timeZone: TZ }));
-    const offsetMs = candidate.getTime() - spNow.getTime();
-    const targetStr = candidate.toLocaleString("en-US", { timeZone: TZ }).replace(/,.*/, "") +
-      ` ${String(primeiraHora).padStart(2, "0")}:00:00`;
-    const target = new Date(targetStr);
-    const targetUTC = new Date(target.getTime() + offsetMs);
-    return targetUTC;
   }
 
   return null;
@@ -577,6 +529,25 @@ function consumirHardRestart(): boolean {
   return false;
 }
 
+/* ─── Atualizar dados (recalcular da base SEM enviar) — flag em memória por envio ──
+ *
+ * Mesmo padrão one-shot do reiniciarBot/logout: o portal pede "atualizar" (botão Atualizar),
+ * o próximo heartbeat entrega `forcarAtualizacao=true` para aquele envio (read-and-clear), e o
+ * bot roda o ciclo de BUSCA + PUBLICAÇÃO (médias/RCAs/previews) PULANDO o envio no WhatsApp.
+ * É o que destrava RCAs/médias defasados sem mandar mensagem. Por envio (≠ reiniciarBot, global).
+ */
+const _atualizarEnvios = new Set<number>();
+
+/** Marca um envio para recalcular da base no próximo heartbeat (sem enviar). */
+export function solicitarAtualizacao(envioId: number) {
+  _atualizarEnvios.add(envioId);
+}
+
+/** Lê e limpa o pedido de atualização de um envio (chamado pelo heartbeat). */
+function consumirAtualizacao(envioId: number): boolean {
+  return _atualizarEnvios.delete(envioId);
+}
+
 /**
  * Registra o heartbeat do bot para um envio específico e devolve a configuração
  * + comandos pendentes. Faz read-and-clear de `forcarEnvio`.
@@ -625,6 +596,7 @@ export async function heartbeatPullEnvio(envioId: number, input: HeartbeatInput)
     medias: envio.medias ?? {},
     destinatarios,
     forcarEnvio,
+    forcarAtualizacao: consumirAtualizacao(envio.id),
     habilitado: envio.habilitado,
     reiniciarBot: consumirReinicioBot(),
     logoutBot: consumirLogoutBot(),
@@ -681,6 +653,7 @@ export async function heartbeatPullAll(input: HeartbeatInput) {
       medias: envio.medias ?? {},
       destinatarios,
       forcarEnvio,
+      forcarAtualizacao: consumirAtualizacao(envio.id),
       habilitado: envio.habilitado,
       reiniciarBot: false,
       logoutBot: false,

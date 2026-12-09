@@ -786,7 +786,7 @@ CREATE TABLE `parcial_estado` (
   `id` int NOT NULL,
   `status` enum('iniciando','rodando','pausado','aguardando_qr','reconectando','erro_banco') COLLATE utf8mb4_bin NOT NULL DEFAULT 'iniciando',
   `pausado` tinyint(1) NOT NULL DEFAULT '0',
-  `grupo` varchar(255) COLLATE utf8mb4_bin NOT NULL DEFAULT 'SC - NEOSUL COMERCIAL',
+  `grupo` varchar(255) COLLATE utf8mb4_bin NOT NULL DEFAULT 'SC - OPENDESK COMERCIAL',
   `cron` varchar(64) COLLATE utf8mb4_bin NOT NULL DEFAULT '0 7-19 * * 1-5',
   `horaInicio` int NOT NULL DEFAULT '7',
   `horaFim` int NOT NULL DEFAULT '19',

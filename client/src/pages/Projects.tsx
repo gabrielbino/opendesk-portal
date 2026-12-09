@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { contar } from "@/lib/plural";
+import { PAGE_CONTAINER_X } from "@/components/pageContainer";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -102,9 +104,9 @@ export default function Projects() {
     
 
     if (diffDays < 0) {
-      return { label: "Atrasado", color: "bg-red-600 text-white", borderColor: "border-red-500", urgent: true, daysText: `${Math.abs(diffDays)} dia${Math.abs(diffDays) !== 1 ? 's' : ''} atrasado` };
+      return { label: "Atrasado", color: "bg-red-600 text-white", borderColor: "border-red-500", urgent: true, daysText: `${contar(Math.abs(diffDays), "dia", "dias")} atrasado` };
     } else if (diffDays <= 4) {
-      return { label: "Prazo Próximo", color: "bg-red-500 text-white", borderColor: "border-red-500", urgent: true, daysText: diffDays === 0 ? 'Vence hoje!' : `Vence em ${diffDays} dia${diffDays !== 1 ? 's' : ''}` };
+      return { label: "Prazo Próximo", color: "bg-red-500 text-white", borderColor: "border-red-500", urgent: true, daysText: diffDays === 0 ? 'Vence hoje!' : `Vence em ${contar(diffDays, "dia", "dias")}` };
     } else if (diffDays <= 7) {
       return { label: "Prazo Próximo", color: "bg-yellow-600 text-white", borderColor: "border-yellow-500", urgent: false, daysText: `Vence em ${diffDays} dias` };
     }
@@ -116,7 +118,7 @@ export default function Projects() {
   return (
     <div className="flex flex-col min-h-screen bg-background">
       {/* ── Body ── */}
-      <div className="max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-6">
+      <div className={`${PAGE_CONTAINER_X} w-full py-6`}>
 
         <div className="mb-6">
           <PanelHeader

@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { UserAvatarById } from "@/components/UserAvatar";
 import {
   Users, Activity, ChevronRight, ChevronLeft,
   FolderPlus, Edit3, Trash2, ArrowRightLeft,
@@ -77,19 +78,11 @@ function PresenceBar({ currentPage }: { currentPage: string }) {
       </div>
       <div className="flex items-center -space-x-2">
         {onlineUsers.slice(0, 8).map((u: any) => {
-          const initials = (u.userName || "?")
-            .split(" ")
-            .map((n: string) => n[0])
-            .join("")
-            .slice(0, 2)
-            .toUpperCase();
           return (
             <Tooltip key={u.userId}>
               <TooltipTrigger asChild>
                 <div className="relative">
-                  <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-semibold border-2 border-white shadow-sm cursor-default">
-                    {initials}
-                  </div>
+                  <UserAvatarById userId={u.userId} name={u.userName} className="h-8 w-8 border-2 border-white shadow-sm" />
                   <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-500 rounded-full border-2 border-white" />
                 </div>
               </TooltipTrigger>

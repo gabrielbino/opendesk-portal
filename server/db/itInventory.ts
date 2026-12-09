@@ -1,5 +1,6 @@
 import { getDb } from "../db";
 import { eq, desc, and, sql, ne, like } from "drizzle-orm";
+import { somaSql } from "./sqlAgregados";
 import {
   itInventoryCategories,
   itInventoryItems,
@@ -204,7 +205,7 @@ export async function getNextItInventoryItemNumber(): Promise<number> {
   if (!db) return 1;
 
   try {
-    const result = await db.select({ count: sql<number>`COUNT(*)` }).from(itInventoryItems);
+    const result = await db.select({ count: somaSql(sql`COUNT(*)`) }).from(itInventoryItems);
     return (result[0]?.count || 0) + 1;
   } catch (error) {
     console.error("[Database] Failed to get next item number:", error);
@@ -257,7 +258,7 @@ export async function getNextItInventoryMovementNumber(): Promise<number> {
   if (!db) return 1;
 
   try {
-    const result = await db.select({ count: sql<number>`COUNT(*)` }).from(itInventoryMovements);
+    const result = await db.select({ count: somaSql(sql`COUNT(*)`) }).from(itInventoryMovements);
     return (result[0]?.count || 0) + 1;
   } catch (error) {
     console.error("[Database] Failed to get next movement number:", error);
@@ -306,7 +307,7 @@ export async function getNextItInventoryWriteOffNumber(): Promise<number> {
   if (!db) return 1;
 
   try {
-    const result = await db.select({ count: sql<number>`COUNT(*)` }).from(itInventoryWriteOffs);
+    const result = await db.select({ count: somaSql(sql`COUNT(*)`) }).from(itInventoryWriteOffs);
     return (result[0]?.count || 0) + 1;
   } catch (error) {
     console.error("[Database] Failed to get next write-off number:", error);
@@ -386,7 +387,7 @@ export async function getNextItInventoryMaintenanceNumber(): Promise<number> {
   if (!db) return 1;
 
   try {
-    const result = await db.select({ count: sql<number>`COUNT(*)` }).from(itInventoryMaintenance);
+    const result = await db.select({ count: somaSql(sql`COUNT(*)`) }).from(itInventoryMaintenance);
     return (result[0]?.count || 0) + 1;
   } catch (error) {
     console.error("[Database] Failed to get next maintenance number:", error);

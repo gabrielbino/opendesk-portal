@@ -12,7 +12,10 @@
  */
 
 import { and, eq, inArray, lt, ne, sql } from "drizzle-orm";
-import { getDb, createNotification, getUserByEmail, getApprovedUsers } from "./db";
+import { getDb, getUsuariosAtivos } from "./db";
+import { notificarAdmins } from "./_core/notification";
+import { contar } from "@shared/plural";
+import { dataSql, somaSql, textoSql } from "./db/sqlAgregados";
 import {
   monarqAlertaTelaConfig,
   monarqBackupConfig,
@@ -28,7 +31,8 @@ import {
   monarqWaConta,
   monarqWaOutbox,
 } from "../drizzle/schema";
-import { diaMarcado, estaAtivoAgora, instanteSP, type Agenda } from "@shared/agenda";
+import { diaMarcado, estaAtivoAgora, type Agenda } from "@shared/agenda";
+import { instanteSP } from "@shared/datas";
 import { calcularCorte, dataSP, type ManterUnidade } from "@shared/monitorArquivosBackup";
 import { montarResumoImagem, type ResumoItem } from "@shared/monitorArquivosResumo";
 import {
@@ -45,6 +49,7 @@ import {
   msgAgregadoListas,
   msgAgregadoPedidos,
   normalizarExtensao,
+  OBSERVACOES_MAX,
   parseArquivo,
   type ResumoConfig,
   type StatusCor,
@@ -88,6 +93,8 @@ function agendaDe(c: { diasSemana: number[] | null; horaInicio: number; horaFim:
 
 export type ConfigInput = {
   nome: string;
+  /** Observações livres (ex.: a que layout pertence). Ausente = não mexe no que está gravado. */
+  observacoes?: string | null;
   caminho: string;
   tipoMonitoramento?: string;
   extensoesPendente: string[];
@@ -134,6 +141,10 @@ export async function getConfig(id: number) {
 function valoresConfig(input: ConfigInput) {
   return {
     nome: input.nome.trim(),
+    /* Só entra no UPDATE quando veio: quem salva sem o campo não apaga a observação gravada. */
+    ...(input.observacoes !== undefined && {
+      observacoes: (input.observacoes ?? "").trim().slice(0, OBSERVACOES_MAX) || null,
+    }),
     caminho: input.caminho.trim(),
     tipoMonitoramento: input.tipoMonitoramento === "geracao" ? "geracao" : "pedidos",
     extensoesPendente: sanitizarExtensoesPendente(input.extensoesPendente),
@@ -333,7 +344,7 @@ export async function getListasParaColetar() {
   return conn
     .select({
       id: monarqLista.id,
-      nome: sql<string>`CONCAT(${monarqConfig.nome}, ' · ', ${monarqLista.rotulo})`,
+      nome: textoSql(sql`CONCAT(${monarqConfig.nome}, ' · ', ${monarqLista.rotulo})`),
       caminho: monarqLista.caminho,
       modoIdentificacao: monarqLista.modoIdentificacao,
       nomeArquivo: monarqLista.nomeArquivo,
@@ -526,7 +537,7 @@ export async function reportarEnvioWa(id: number, ok: boolean, erro?: string) {
 
 /* ─── Contas de WhatsApp (WA Gateway — Fase 2) ────────────────────────────────
  *
- * O gateway na VM roda 1 Client `whatsapp-web.js` por conta (`monarq_wa_conta`), publica QR/
+ * O gateway na VM roda 1 cliente `wppconnect` por conta (`monarq_wa_conta`), publica QR/
  * status/grupos aqui e drena a fila da conta. O painel (admin) mostra o status + QR pra parear.
  * `WA_CONTA_TIMEOUT_MS` = janela do heartbeat pra considerar a conta "online". */
 export const WA_CONTA_TIMEOUT_MS = 60_000;
@@ -778,13 +789,13 @@ export async function processarSnapshot(
   // Contagem final + o pedido atrasado MAIS ANTIGO (para a mensagem agregada).
   const [cont] = await conn
     .select({
-      pendentes: sql<number>`SUM(CASE WHEN estado = 'pendente' THEN 1 ELSE 0 END)`,
-      atrasados: sql<number>`SUM(CASE WHEN estado = 'atrasado' THEN 1 ELSE 0 END)`,
-      maisAntigoAtrasado: sql<string | null>`MIN(CASE WHEN estado = 'atrasado' THEN caiuEm END)`,
+      pendentes: somaSql(sql`SUM(CASE WHEN estado = 'pendente' THEN 1 ELSE 0 END)`),
+      atrasados: somaSql(sql`SUM(CASE WHEN estado = 'atrasado' THEN 1 ELSE 0 END)`),
+      maisAntigoAtrasado: dataSql(sql`MIN(CASE WHEN estado = 'atrasado' THEN caiuEm END)`),
     })
     .from(monarqEvento)
     .where(eq(monarqEvento.configId, configId));
-  const qtdAtrasados = Number(cont?.atrasados ?? 0);
+  const qtdAtrasados = cont?.atrasados ?? 0;
 
   // 7) ALERTA AGREGADO por integração (1 mensagem, não por evento) — evita flood/bloqueio no WhatsApp.
   const acao = avaliarAlertaAgregado(
@@ -792,7 +803,7 @@ export async function processarSnapshot(
     { qtdTravado: qtdAtrasados, realertaMin: config.realertaMin, podeAlertar: estaAtivoAgora(agendaDe(config), agora), agora },
   );
   if (acao.enviar) {
-    const maisAntigo = parseUtc(cont?.maisAntigoAtrasado);
+    const maisAntigo = cont?.maisAntigoAtrasado ?? null;
     await enfileirarParaConfig(config, null, acao.enviar, msgAgregadoPedidos(config.nome, qtdAtrasados, maisAntigo, agora, acao.enviar));
   }
   await conn
@@ -801,9 +812,9 @@ export async function processarSnapshot(
     .where(eq(monarqConfig.id, configId));
 
   // 8) HISTÓRICO DIÁRIO: upsert do dia corrente (fuso SP) + poda de registros antigos (> 45 dias).
-  await atualizarHistoricoDia(configId, mapa, agora);
+  await atualizarHistoricoDia(configId, agora);
 
-  return { pendentes: Number(cont?.pendentes ?? 0), atrasados: qtdAtrasados };
+  return { pendentes: cont?.pendentes ?? 0, atrasados: qtdAtrasados };
 }
 
 /**
@@ -935,28 +946,10 @@ export async function processarSnapshotLista(
 
 /* ─── Painel ("bate o olho") ──────────────────────────────────────────────── */
 
-/**
- * Converte um valor de timestamp vindo do MySQL em Date (instante correto).
- * A conexão grava/lê em UTC (`timezone=Z`), então uma string "naive" ("YYYY-MM-DD HH:MM:SS",
- * sem fuso) — como as que projeções `sql<string>` (MIN/MAX) devolvem — é UTC. Sem o sufixo `Z`,
- * `new Date(str)` a interpretaria como HORÁRIO LOCAL do processo e deslocaria o instante (bug do
- * "caiu às" no fuso errado). Dates e ISO com fuso passam intactos.
- */
-function parseUtc(v: unknown): Date | null {
-  if (v === null || v === undefined || v === "") return null;
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
-  let s = String(v).trim();
-  if (!s) return null;
-  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(s) && !/[zZ]|[+-]\d\d:?\d\d$/.test(s)) {
-    s = s.replace(" ", "T") + "Z";
-  }
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
 function isoOuNull(v: unknown): string | null {
-  const d = parseUtc(v);
-  return d ? d.toISOString() : null;
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(v as string);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 export interface EventoAberto {
@@ -1108,10 +1101,10 @@ export async function getPainel(agora: Date = new Date()): Promise<PainelResult>
   const aggRows = await conn
     .select({
       configId: monarqEvento.configId,
-      qtdPendentes: sql<number>`SUM(CASE WHEN estado = 'pendente' THEN 1 ELSE 0 END)`,
-      qtdAtrasados: sql<number>`SUM(CASE WHEN estado = 'atrasado' THEN 1 ELSE 0 END)`,
-      ultimaCaiuEm: sql<string | null>`MAX(caiuEm)`,
-      ultimaLidaEm: sql<string | null>`MAX(lidoEm)`,
+      qtdPendentes: somaSql(sql`SUM(CASE WHEN estado = 'pendente' THEN 1 ELSE 0 END)`),
+      qtdAtrasados: somaSql(sql`SUM(CASE WHEN estado = 'atrasado' THEN 1 ELSE 0 END)`),
+      ultimaCaiuEm: dataSql(sql`MAX(caiuEm)`),
+      ultimaLidaEm: dataSql(sql`MAX(lidoEm)`),
     })
     .from(monarqEvento)
     .groupBy(monarqEvento.configId);
@@ -1147,10 +1140,12 @@ export async function getPainel(agora: Date = new Date()): Promise<PainelResult>
     const agg = aggByConfig.get(c.id);
     const resumo: ResumoConfig = {
       atrasadoMaisAntigo: atrasadoMaisAntigoPorConfig.get(c.id) ?? null,
-      qtdPendentes: Number(agg?.qtdPendentes ?? 0),
-      qtdAtrasados: Number(agg?.qtdAtrasados ?? 0),
+      qtdPendentes: agg?.qtdPendentes ?? 0,
+      qtdAtrasados: agg?.qtdAtrasados ?? 0,
       ultimaCaiuEm: isoOuNull(agg?.ultimaCaiuEm),
       ultimaLidaEm: isoOuNull(agg?.ultimaLidaEm),
+      // Âncora de atividade quando não há evento (pasta parada há muito) — base do "dormente".
+      ultimaPastaMtime: isoOuNull(c.ultimaPastaMtime),
     };
     const status = calcularStatusPainel({
       agenda: agendaDe(c),
@@ -1173,7 +1168,8 @@ export async function getPainel(agora: Date = new Date()): Promise<PainelResult>
     .map((c) => agregarPainelGeracao(c, listasPorConfig.get(c.id) ?? [], online, agora));
 
   // Contagem por COR das LISTAS individuais (não das integrações) — alimenta os KPIs da visão Listas.
-  const listasContagem: Record<StatusCor, number> = { vermelho: 0, amarelo: 0, azul: 0, verde: 0, inativo: 0 };
+  // Listas (geração) não têm dormente — a chave existe só para completar o Record das cores.
+  const listasContagem: Record<StatusCor, number> = { vermelho: 0, amarelo: 0, azul: 0, verde: 0, dormente: 0, inativo: 0 };
   for (const l of todasListas) {
     const c = configById.get(l.configId);
     if (!c) continue;
@@ -1200,8 +1196,6 @@ export async function getPainel(agora: Date = new Date()): Promise<PainelResult>
  * DADOS pelo portal (admin): `setBackupConfig()` (extensões, dias a manter, retenção). Agenda é
  * operada na VM (ver connector/monitor-arquivos-backup/OPERACAO.md).
  */
-
-const BACKUP_EMAIL = "desenvolvimento@opendeskdistribuidora.com.br";
 
 export type BackupResumo = { pastas: number; arquivos: number; zips: number; podados: number };
 export type BackupErro = { caminho: string; erro: string };
@@ -1296,36 +1290,31 @@ export async function getDadosBackup(agora: Date = new Date()) {
   };
 }
 
-/** Notifica no sino do portal o resultado do backup (usuário desenvolvimento@). */
+/**
+ * Notifica no sino de TODOS os admins ativos o resultado do backup (out/2026 — antes ia só para o
+ * usuário desenvolvimento@, e um erro de backup ficava invisível para o resto da administração).
+ * `notificarAdmins` nunca lança, então uma falha do sino não derruba o registro do resultado.
+ */
 async function notificarBackup(input: { ok: boolean; corte: string; resumo: BackupResumo; erros: BackupErro[] }) {
-  try {
-    const user = await getUserByEmail(BACKUP_EMAIL);
-    if (!user) {
-      console.warn(`[Backup] Usuário ${BACKUP_EMAIL} não encontrado — notificação não criada.`);
-      return;
-    }
-    const title = input.ok
-      ? "✅ Backup de pedidos concluído"
-      : "⚠️ Backup de pedidos concluído com falhas";
-    const r = input.resumo;
-    const linhas = [
-      `Arquivados pedidos anteriores a ${input.corte}: ${r.pastas} pasta(s), ${r.arquivos} arquivo(s) em ${r.zips} zip(s).`,
-    ];
-    if (r.podados > 0) linhas.push(`${r.podados} pasta(s)-mês antiga(s) podada(s).`);
-    if (input.erros?.length) {
-      linhas.push(`${input.erros.length} pasta(s) com erro:`);
-      for (const e of input.erros.slice(0, 10)) linhas.push(`• ${e.caminho}: ${e.erro}`);
-    }
-    await createNotification({
-      userId: user.id,
-      type: "system",
-      title,
-      message: linhas.join("\n"),
-      actionUrl: "/indicadores/monitor-pedidos",
-    });
-  } catch (err) {
-    console.error("[Backup] Falha ao criar notificação:", err);
+  const title = input.ok ? "✅ Backup de pedidos concluído" : "⚠️ Backup de pedidos concluído com falhas";
+  const r = input.resumo;
+  const linhas = [
+    `Arquivados os arquivos anteriores a ${input.corte}: ${contar(r.pastas, "pasta", "pastas")}, ` +
+      `${contar(r.arquivos, "arquivo", "arquivos")} em ${contar(r.zips, "zip", "zips")}.`,
+  ];
+  if (r.podados > 0) {
+    linhas.push(`${contar(r.podados, "pasta-mês antiga podada", "pastas-mês antigas podadas")}.`);
   }
+  if (input.erros?.length) {
+    linhas.push(`${contar(input.erros.length, "pasta com erro", "pastas com erro")}:`);
+    for (const e of input.erros.slice(0, 10)) linhas.push(`• ${e.caminho}: ${e.erro}`);
+  }
+  await notificarAdmins({
+    type: "system",
+    title,
+    content: linhas.join("\n"),
+    actionUrl: "/indicadores/monitor-pedidos",
+  });
 }
 
 /** O agente reporta o resultado: grava no singleton e notifica no sino. */
@@ -1430,9 +1419,9 @@ export async function setAlertaTelaConfig(patch: { ativo?: boolean; destinatario
   await addLog("info", "Alerta em tela: configuração atualizada pelo painel.");
 }
 
-/** Usuários aprovados do portal (para o seletor de destinatários do alerta em tela). */
+/** Usuários ATIVOS do portal (para o seletor de destinatários do alerta em tela). */
 export async function listUsuariosPortal() {
-  const users = await getApprovedUsers();
+  const users = await getUsuariosAtivos();
   return users.map((u) => ({ id: u.id, name: u.name, email: u.email }));
 }
 
@@ -1595,29 +1584,60 @@ export async function talvezEnviarResumo(agora: Date = new Date()): Promise<void
 const HISTORICO_RETENCAO_DIAS = 45;
 
 /**
- * Upsert do dia corrente no histórico: conta pendentes e lidos do snapshot atual. Poda inline.
- * Chamado no fim do processarSnapshot — roda 1x por varredura (barato: 1 upsert + 1 delete).
+ * Contagem do DIA (fuso SP) a partir dos **eventos** — a fonte correta para "quantos pedidos caíram
+ * e quantos foram lidos naquele dia".
+ *
+ * ⚠️ Não use o snapshot da pasta para isto. O snapshot é uma FOTO do momento:
+ *  - os `._RM` **acumulam** na pasta até o job de backup arquivar, então contá-los dava o total
+ *    histórico (ex.: 2829 "lidos" num dia em que caíram 548 pedidos) e repetia o mesmo número em
+ *    dias sem movimento nenhum — inclusive fins de semana;
+ *  - os pendentes são consumidos em minutos, então contá-los dava o *pico simultâneo*, não o total
+ *    do dia.
+ * O evento tem `caiuEm` e `lidoEm`: é dele que sai a verdade.
  */
-async function atualizarHistoricoDia(configId: number, mapa: Map<string, { temLida: boolean; pendenteMtime?: Date }>, agora: Date) {
+async function contarDiaDosEventos(configId: number, agora: Date) {
+  const conn = await db();
+  const inicio = instanteSP(agora, 0, 0);
+  const fim = new Date(inicio.getTime() + 24 * 60 * 60 * 1000);
+
+  const [linha] = await conn
+    .select({
+      qtdPedidos: somaSql(
+        sql`SUM(CASE WHEN ${monarqEvento.caiuEm} >= ${inicio} AND ${monarqEvento.caiuEm} < ${fim} THEN 1 ELSE 0 END)`,
+      ),
+      qtdLidos: somaSql(
+        sql`SUM(CASE WHEN ${monarqEvento.lidoEm} >= ${inicio} AND ${monarqEvento.lidoEm} < ${fim} THEN 1 ELSE 0 END)`,
+      ),
+    })
+    .from(monarqEvento)
+    .where(eq(monarqEvento.configId, configId));
+
+  return {
+    qtdPedidos: linha?.qtdPedidos ?? 0,
+    qtdLidos: linha?.qtdLidos ?? 0,
+  };
+}
+
+/**
+ * Upsert do dia corrente no histórico. Poda inline.
+ * Chamado no fim do processarSnapshot — roda 1x por varredura (barato: 1 select + 1 upsert + 1 delete).
+ */
+async function atualizarHistoricoDia(configId: number, agora: Date) {
   const conn = await db();
   const hoje = dataSP(agora);
+  const { qtdPedidos, qtdLidos } = await contarDiaDosEventos(configId, agora);
+  const tevePedido = qtdPedidos > 0;
 
-  let qtdPedidos = 0;
-  let qtdLidos = 0;
-  for (const info of Array.from(mapa.values())) {
-    if (info.pendenteMtime) qtdPedidos++;
-    if (info.temLida) qtdLidos++;
-  }
-  const tevePedido = qtdPedidos > 0 || qtdLidos > 0;
-
-  // Upsert: INSERT ... ON DUPLICATE KEY UPDATE (a unique key é configId+dia).
+  /* Upsert com ATRIBUIÇÃO (e não GREATEST/OR como antes): a contagem vinda dos eventos já é a
+     verdade acumulada do dia, e o `GREATEST` fossilizava os números inflados da versão anterior —
+     eles nunca voltariam a baixar. */
   await conn.execute(
     sql`INSERT INTO monarq_historico_dia (configId, dia, tevePedido, qtdPedidos, qtdLidos)
         VALUES (${configId}, ${hoje}, ${tevePedido}, ${qtdPedidos}, ${qtdLidos})
         ON DUPLICATE KEY UPDATE
-          tevePedido = VALUES(tevePedido) OR tevePedido,
-          qtdPedidos = GREATEST(qtdPedidos, VALUES(qtdPedidos)),
-          qtdLidos = GREATEST(qtdLidos, VALUES(qtdLidos))`,
+          tevePedido = VALUES(tevePedido),
+          qtdPedidos = VALUES(qtdPedidos),
+          qtdLidos = VALUES(qtdLidos)`,
   );
 
   // Poda: remove registros antigos (> HISTORICO_RETENCAO_DIAS corridos).

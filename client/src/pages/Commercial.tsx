@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { PAGE_MAX_W } from "@/components/pageContainer";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { MotivoDetalhesModal } from "@/components/MotivoDetalhesModal";
@@ -183,7 +184,7 @@ export default function Commercial() {
     <div className="flex flex-col min-h-screen bg-[var(--background)]">
       {/* Header */}
       <div className="bg-muted/50 backdrop-blur-sm border-b border-border">
-        <div className="container max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] py-3 sm:py-4 px-2 sm:px-4">
+        <div className={`container box-content ${PAGE_MAX_W} py-3 sm:py-4 px-2 sm:px-4`}>
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
             <div className="flex items-start sm:items-center gap-2 sm:gap-4 flex-1 min-w-0">
               <Button
@@ -226,7 +227,7 @@ export default function Commercial() {
       </div>
 
       {/* Stats Cards */}
-      <div className="container max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] py-4 sm:py-6 px-2 sm:px-4">
+      <div className={`container box-content ${PAGE_MAX_W} py-4 sm:py-6 px-2 sm:px-4`}>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-4 mb-6">
           <Card className="bg-red-50 border border-red-200 text-foreground hover:border-red-300 transition-all">
             <CardContent className="p-3 sm:p-5 text-center">

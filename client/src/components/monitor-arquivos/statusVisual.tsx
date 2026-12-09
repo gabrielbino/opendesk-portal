@@ -35,6 +35,12 @@ export const STATUS_META: Record<
     dot: "bg-emerald-500",
     ping: "bg-emerald-500",
   },
+  dormente: {
+    label: "Dormente",
+    pill: "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-900/60 dark:bg-violet-950/40 dark:text-violet-300",
+    dot: "bg-violet-500",
+    ping: "bg-violet-500",
+  },
   inativo: {
     label: "Inativo",
     pill: "border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-300",
@@ -53,6 +59,7 @@ export const STATUS_TITULO: Record<StatusCor, string> = {
   amarelo: "Sem pedidos",
   azul: "Aguardando novos pedidos",
   verde: "Na última hora",
+  dormente: "Dormentes",
   inativo: "Inativos",
 };
 
@@ -61,6 +68,7 @@ export const STATUS_TITULO_LISTAS: Record<StatusCor, string> = {
   amarelo: "—", // listas não têm amarelo
   azul: "Aguardando",
   verde: "Geradas",
+  dormente: "—", // listas não têm dormente
   inativo: "Inativas",
 };
 
@@ -70,6 +78,7 @@ export const STATUS_LABEL_LISTAS: Record<StatusCor, string> = {
   amarelo: "—",
   azul: "Aguardando",
   verde: "Gerada",
+  dormente: "—",
   inativo: "Inativa",
 };
 

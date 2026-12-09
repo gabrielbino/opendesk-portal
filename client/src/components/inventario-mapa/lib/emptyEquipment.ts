@@ -1,4 +1,5 @@
 import type { Equipment, EquipmentType, Position } from "@shared/inventarioMapa";
+import { FICHA_VAZIA } from "@shared/inventarioMapa";
 import { generateId } from "./ids";
 
 /** Cria um computador em branco (status inicial Online) numa posição dada. */
@@ -17,6 +18,7 @@ export function createEmptyEquipment(tipo: EquipmentType, posicao: Position): Eq
       departamento: "",
       status: "Online",
     },
+    ficha: { ...FICHA_VAZIA },
     perifericos: [],
   };
 }

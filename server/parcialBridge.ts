@@ -1,7 +1,7 @@
 /**
  * Endpoints-ponte do submódulo "Envio de Parcial" — MULTI-ENVIO.
  *
- * São consumidos pelo BOT (whatsapp-web.js) que roda no servidor Windows local.
+ * São consumidos pelo BOT (wppconnect) que roda na VM vm-apps.
  * Autenticação por token compartilhado no header Authorization: Bearer <token>.
  *
  * Endpoints multi-envio (novos):

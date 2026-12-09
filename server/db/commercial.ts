@@ -1,6 +1,7 @@
 import { getDb } from "../db";
 import { commercialUploads, commercialPdeRejections, commercialProducts } from "../../drizzle/schema";
 import { eq, desc, sql, and, like, count } from "drizzle-orm";
+import { somaSql } from "./sqlAgregados";
 
 // ==================== UPLOADS ====================
 
@@ -201,17 +202,17 @@ export async function getPdeAnalytics(uploadId?: number, motivoRejeicao?: string
 
   // Valor total rejeitado
   const valorTotal = await db!.select({
-    total: sql<string>`COALESCE(SUM(${commercialPdeRejections.precoUnitario} * ${commercialPdeRejections.qtdSolicitado}), 0)`,
+    total: somaSql(sql`COALESCE(SUM(${commercialPdeRejections.precoUnitario} * ${commercialPdeRejections.qtdSolicitado}), 0)`),
   }).from(commercialPdeRejections).where(whereClause);
 
   // Quantidade total rejeitada
   const qtdTotal = await db!.select({
-    total: sql<number>`COALESCE(SUM(${commercialPdeRejections.qtdSolicitado}), 0)`,
+    total: somaSql(sql`COALESCE(SUM(${commercialPdeRejections.qtdSolicitado}), 0)`),
   }).from(commercialPdeRejections).where(whereClause);
 
   // Quantidade total atendida
   const qtdAtendida = await db!.select({
-    total: sql<number>`COALESCE(SUM(${commercialPdeRejections.qtdAtendido}), 0)`,
+    total: somaSql(sql`COALESCE(SUM(${commercialPdeRejections.qtdAtendido}), 0)`),
   }).from(commercialPdeRejections).where(whereClause);
 
   // Top 10 produtos mais rejeitados
@@ -230,9 +231,9 @@ export async function getPdeAnalytics(uploadId?: number, motivoRejeicao?: string
 
   return {
     totalRejeicoes: totalResult?.total || 0,
-    valorTotalRejeitado: parseFloat(valorTotal[0]?.total || "0"),
-    qtdTotalSolicitada: Number(qtdTotal[0]?.total || 0),
-    qtdTotalAtendida: Number(qtdAtendida[0]?.total || 0),
+    valorTotalRejeitado: valorTotal[0]?.total ?? 0,
+    qtdTotalSolicitada: qtdTotal[0]?.total ?? 0,
+    qtdTotalAtendida: qtdAtendida[0]?.total ?? 0,
     byMotivo,
     byEstado,
     byFabricante,
@@ -285,17 +286,17 @@ export async function getMotivoRejeicaoDetalhes(motivoRejeicao: string, uploadId
 
   // Valor total rejeitado para este motivo
   const valorTotal = await db!.select({
-    total: sql<string>`COALESCE(SUM(${commercialPdeRejections.precoUnitario} * ${commercialPdeRejections.qtdSolicitado}), 0)`,
+    total: somaSql(sql`COALESCE(SUM(${commercialPdeRejections.precoUnitario} * ${commercialPdeRejections.qtdSolicitado}), 0)`),
   }).from(commercialPdeRejections).where(whereClause);
 
   // Quantidade total solicitada
   const qtdTotal = await db!.select({
-    total: sql<number>`COALESCE(SUM(${commercialPdeRejections.qtdSolicitado}), 0)`,
+    total: somaSql(sql`COALESCE(SUM(${commercialPdeRejections.qtdSolicitado}), 0)`),
   }).from(commercialPdeRejections).where(whereClause);
 
   // Quantidade total atendida
   const qtdAtendida = await db!.select({
-    total: sql<number>`COALESCE(SUM(${commercialPdeRejections.qtdAtendido}), 0)`,
+    total: somaSql(sql`COALESCE(SUM(${commercialPdeRejections.qtdAtendido}), 0)`),
   }).from(commercialPdeRejections).where(whereClause);
 
   // Distribuição por estado
@@ -320,9 +321,9 @@ export async function getMotivoRejeicaoDetalhes(motivoRejeicao: string, uploadId
   return {
     motivoRejeicao,
     totalRejeicoes: totalResult?.total || 0,
-    valorTotalRejeitado: parseFloat(valorTotal[0]?.total || "0"),
-    qtdTotalSolicitada: Number(qtdTotal[0]?.total || 0),
-    qtdTotalAtendida: Number(qtdAtendida[0]?.total || 0),
+    valorTotalRejeitado: valorTotal[0]?.total ?? 0,
+    qtdTotalSolicitada: qtdTotal[0]?.total ?? 0,
+    qtdTotalAtendida: qtdAtendida[0]?.total ?? 0,
     byEstado,
     byFabricante,
     topProdutos,

@@ -15,7 +15,7 @@
  * tRPC; o bot lê/escreve via os endpoints-ponte.
  *
  * NOTA: criado em SQL puro para contornar o estado dessincronizado do
- * drizzle-kit/_journal.json (mesmo motivo do pescador-seed/apply-schema.mjs).
+ * drizzle-kit/_journal.json (mesmo motivo do pescador/apply-schema.mjs).
  * As definições espelho em drizzle/schema.ts servem só para tipagem das queries.
  */
 
@@ -23,10 +23,10 @@ import "dotenv/config";
 import mysql from "mysql2/promise";
 
 const MEDIAS_PADRAO = {
-  "GV KA MICHEL": 133025.08,
-  "GVSC CAPITAL": 82256.99,
-  "GVSC OESTE": 54523.56,
-  "GVSC NORTE": 51320.83,
+  "GV KEY ACCOUNT": 130000.00,
+  "GVSC CAPITAL": 80000.00,
+  "GVSC OESTE": 55000.00,
+  "GVSC NORTE": 50000.00,
 };
 
 // Horários fixos de envio nos dias úteis que NÃO são o último do mês.

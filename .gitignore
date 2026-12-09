@@ -13,6 +13,12 @@ build/
 .env.development.local
 .env.test.local
 .env.production.local
+# ⚠️ Qualquer VARIANTE também: ".env copy", ".env.bak", ".env.old", ".env 2"…
+# Uma cópia do .env carrega exatamente os MESMOS segredos (JWT_SECRET, DATABASE_URL, senha da API
+# OpenDesk) e não era coberta pelas linhas acima — bastava um `git add -A` para publicá-los. O padrão
+# amplo fecha isso; a exceção mantém o .env.example, que é o modelo sem valores, versionado.
+.env*
+!.env.example
 
 # IDE and editor files
 .vscode/
@@ -123,7 +129,16 @@ opendesk-dump*.sql
 *-dump.sql
 logins-temporarios.csv
 
+# Dumps do banco (ex.: backup de prod baixado para popular o banco de DEV — ver
+# docs/execucao-local-vscode.md). Contêm dados reais e hashes de senha: NUNCA versionar.
+*.sql.gz
+*.sql.bz2
+*.sql.zip
+opendesk-*.sql
+
+# Marca de quando o banco de dev foi atualizado (scripts/db-refresh.mjs). É por máquina.
+.db-refresh.json
+# --- OpenDesk ---
 # Runtime / sessões locais (não versionar)
 data/
 **/.wwebjs_auth
-.manus-logs/

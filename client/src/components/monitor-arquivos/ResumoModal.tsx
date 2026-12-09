@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CheckCircle2, AlertTriangle, Send, Save } from "lucide-react";
 
+import { contar } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
-import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -15,8 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Checkbox } from "@/components/ui/checkbox";
-import { DIAS_SEMANA_LABEL } from "@shared/agenda";
+import SelectableCheckList from "@/components/SelectableCheckList";
+import DiasSemanaChips from "@/components/DiasSemanaChips";
 
 /**
  * Painel ADMIN do "Resumo diário" (Monitor de Integrações).
@@ -73,8 +73,6 @@ export default function ResumoModal({ open, onOpenChange }: ResumoModalProps) {
     setDestinoIds(Array.isArray(cfg.destinoIds) ? cfg.destinoIds : []);
   }, [cfg]);
 
-  const toggleDia = (d: number) =>
-    setDias((arr) => (arr.includes(d) ? arr.filter((x) => x !== d) : [...arr, d].sort()));
   const toggleDestino = (id: number) =>
     setDestinoIds((arr) => (arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]));
 
@@ -109,7 +107,10 @@ export default function ResumoModal({ open, onOpenChange }: ResumoModalProps) {
       if (r.destinos === 0) {
         toast.warning("Nenhum destino: selecione destinos ou cadastre um destino universal.");
       } else {
-        toast.success(`Resumo enfileirado para ${r.destinos} destino(s). A imagem chega em instantes.`);
+        toast.success(
+          `Resumo enfileirado para ${contar(r.destinos, "destino", "destinos")}. ` +
+            "A imagem chega em instantes.",
+        );
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao enviar.");
@@ -159,26 +160,7 @@ export default function ResumoModal({ open, onOpenChange }: ResumoModalProps) {
             {/* Dias */}
             <div className="space-y-1.5">
               <Label className="text-xs">Dias</Label>
-              <div className="flex flex-wrap gap-1.5">
-                {DIAS_SEMANA_LABEL.map((lbl, d) => {
-                  const on = dias.includes(d);
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => toggleDia(d)}
-                      className={cn(
-                        "h-8 min-w-[2.5rem] rounded-md border px-2 text-xs font-medium transition-colors",
-                        on
-                          ? "border-emerald-500 bg-emerald-500 text-white"
-                          : "border-border bg-background text-muted-foreground hover:bg-muted",
-                      )}
-                    >
-                      {lbl}
-                    </button>
-                  );
-                })}
-              </div>
+              <DiasSemanaChips value={dias} onChange={setDias} />
             </div>
 
             {/* Seções */}
@@ -207,28 +189,26 @@ export default function ResumoModal({ open, onOpenChange }: ResumoModalProps) {
                   Nenhum destino cadastrado. Cadastre em Configurar → Destinos WhatsApp.
                 </p>
               ) : (
-                <ul className="max-h-40 divide-y overflow-y-auto rounded-lg border">
-                  {destinos.map((d) => (
-                    <li key={d.id} className="flex items-center gap-2 px-3 py-2">
-                      <Checkbox
-                        checked={destinoIds.includes(d.id)}
-                        onCheckedChange={() => toggleDestino(d.id)}
-                        id={`resumo-dest-${d.id}`}
-                      />
-                      <label htmlFor={`resumo-dest-${d.id}`} className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          {d.tipo}
+                <SelectableCheckList<(typeof destinos)[number]>
+                  items={destinos}
+                  getKey={(d) => d.id}
+                  isSelected={(d) => destinoIds.includes(d.id)}
+                  onToggle={(d) => toggleDestino(d.id)}
+                  maxListHeight="max-h-40"
+                  renderItem={(d) => (
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {d.tipo}
+                      </span>
+                      <span className="truncate">{d.nome}</span>
+                      {d.universal && (
+                        <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                          universal
                         </span>
-                        <span className="truncate">{d.nome}</span>
-                        {d.universal && (
-                          <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                            universal
-                          </span>
-                        )}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
+                      )}
+                    </span>
+                  )}
+                />
               )}
             </div>
 

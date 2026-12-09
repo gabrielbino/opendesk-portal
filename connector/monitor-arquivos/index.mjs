@@ -1,7 +1,7 @@
 /**
  * Coletor de arquivos — submódulo "Monitor de Pedidos" (Indicadores) do portal OpenDesk.
  * ═══════════════════════════════════════════════════════════════════════════════════
- * Agente "burro" (Fase 3): roda na VM Ubuntu srvappapi (rede interna), varre as pastas
+ * Agente "burro" (Fase 3): roda na VM Ubuntu vm-apps (rede interna), varre as pastas
  * monitoradas (montadas do FTP/202 via CIFS ou curlftpfs) e publica o snapshot no portal.
  *
  * NÃO decide nada — toda a regra (cor/SLA/alerta) vive no CÉREBRO do portal
@@ -11,6 +11,7 @@
  *   POST /api/monitor-arquivos/heartbeat          → marca online + recebe os caminhos a varrer
  *   POST /api/monitor-arquivos/snapshot/:id       → publica os arquivos de UM caminho (pedidos)
  *   POST /api/monitor-arquivos/snapshot/lista/:id → publica os arquivos de UMA lista (geração)
+ *   POST /api/monitor-arquivos/ftp/exclusoes     → exclusões do log do FTP do IIS (opcional, FTP_LOG_DIR)
  *
  * O heartbeat devolve dois conjuntos de alvos: `configs` (modo pedidos, varre por caminho) e
  * `listas` (modo geração, varre por lista). Cada um é uma pasta com extensões próprias; o coletor
@@ -29,9 +30,10 @@
 import "dotenv/config";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { carregarEstado, lerNovidades, nomeDoArquivo, salvarEstado } from "./ftpLogIis.mjs";
 
 // Carimbo de versão — aparece no log ao subir e vai no heartbeat (visível no painel).
-const COLETOR_VERSION = "coletor-1.2.0"; // 1.2.0: reporta o mtime da pasta (fallback de geração)
+const COLETOR_VERSION = "coletor-1.3.0"; // 1.3.0: lê o log do FTP do IIS (recebimento dos Layouts Integração)
 
 // ── Configuração via .env ─────────────────────────────────────────────────────
 const PORTAL_URL = (process.env.PORTAL_URL || "http://localhost:3000").replace(/\/+$/, "");
@@ -44,6 +46,16 @@ const TICK_SEG = Math.max(1, Number(process.env.TICK_SEG || 5));
 const HTTP_TIMEOUT_SEG = Math.max(5, Number(process.env.HTTP_TIMEOUT_SEG || 20));
 // Teto de itens por snapshot (o portal aceita até 50000). Evita payload gigante numa pasta cheia.
 const MAX_ARQUIVOS = 50000;
+
+// ── Log do FTP do IIS (opcional) — confirmação de recebimento dos Layouts Integração ─────────────
+// Pasta MONTADA com os logs do IIS (ex.: /mnt/ftplogs = \\10.0.45.125\FTPSVC2, só leitura).
+// Vazia = desligado: o coletor segue só com as pastas do Monitor.
+const FTP_LOG_DIR = (process.env.FTP_LOG_DIR || "").trim();
+const FTP_LOG_SEG = Math.max(15, Number(process.env.FTP_LOG_SEG || 60));
+// Onde guardar até onde já leu (arquivo do dia + posição), para não reenviar nem perder ao reiniciar.
+const FTP_LOG_ESTADO = process.env.FTP_LOG_ESTADO || "./estado-ftp-log.json";
+/** Quantas exclusões por POST (o portal aceita até 5000). */
+const FTP_LOTE = 2000;
 
 // ── Estado em memória ─────────────────────────────────────────────────────────
 /** Cache dos alvos ativos a varrer (recebidos no heartbeat), já normalizados. */
@@ -242,6 +254,57 @@ async function tick() {
   }
 }
 
+// ── Log do FTP: envia as exclusões novas e avança a posição só depois do portal aceitar ──────────
+/**
+ * Uma passada: termina o arquivo que estava lendo (o de ontem, na virada do dia UTC) e segue no de
+ * hoje. Cada lote só avança a posição salva DEPOIS do POST dar certo — se o portal cair, o lote é
+ * reenviado na próxima, e o portal descarta repetidos (UNIQUE). Nada aqui decide recebimento.
+ */
+async function lerLogFtp() {
+  const hoje = nomeDoArquivo(Date.now());
+  let estado = (await carregarEstado(FTP_LOG_ESTADO)) ?? { arquivo: hoje, posicao: 0 };
+  for (let voltas = 0; voltas < 50 && !parando; voltas++) {
+    const caminho = path.join(FTP_LOG_DIR, estado.arquivo);
+    let lido;
+    try {
+      lido = await lerNovidades(caminho, estado.posicao, estado.campos);
+    } catch (e) {
+      if (e.code === "ENOENT" && estado.arquivo !== hoje) {
+        estado = { arquivo: hoje, posicao: 0 }; // o de ontem sumiu (rotação): segue no de hoje
+        continue;
+      }
+      if (ultimoErroPasta.get("ftp-log") !== e.message) {
+        log("warn", `log do FTP inacessível "${caminho}": ${e.message}`);
+        ultimoErroPasta.set("ftp-log", e.message);
+      }
+      return;
+    }
+    ultimoErroPasta.delete("ftp-log");
+    for (let i = 0; i < lido.exclusoes.length; i += FTP_LOTE) {
+      const lote = lido.exclusoes.slice(i, i + FTP_LOTE);
+      const data = await api("ftp/exclusoes", { exclusoes: lote });
+      log("info", `log do FTP: ${lote.length} exclusão(ões) enviada(s), ${data.novas ?? "?"} nova(s)`);
+    }
+    estado = { arquivo: estado.arquivo, posicao: lido.posicao, campos: lido.campos };
+    await salvarEstado(FTP_LOG_ESTADO, estado);
+    if (!lido.fim) continue; // arquivo grande: mais um pedaço
+    if (estado.arquivo === hoje) return; // em dia
+    estado = { arquivo: hoje, posicao: 0 }; // terminou o de ontem
+    await salvarEstado(FTP_LOG_ESTADO, estado);
+  }
+}
+
+async function loopLogFtp() {
+  while (!parando) {
+    try {
+      await lerLogFtp();
+    } catch (e) {
+      log("warn", `log do FTP: ${e.message}`); // portal fora: tenta de novo na próxima, da mesma posição
+    }
+    await esperar(FTP_LOG_SEG * 1000);
+  }
+}
+
 // ── Laços com auto-agendamento (sem overlap) ────────────────────────────────────
 async function loopHeartbeat() {
   while (!parando) {
@@ -282,3 +345,7 @@ if (!AGENTE_TOKEN.trim()) {
 await heartbeat();
 loopHeartbeat();
 loopTick();
+if (FTP_LOG_DIR) {
+  log("info", `log do FTP ligado: ${FTP_LOG_DIR} a cada ${FTP_LOG_SEG}s (estado em ${FTP_LOG_ESTADO})`);
+  loopLogFtp();
+}

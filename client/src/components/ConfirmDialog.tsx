@@ -42,7 +42,8 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   /** Estilo de ação perigosa (vermelho) — para exclusões. */
   destructive?: boolean;
-  onConfirm: () => void | Promise<void>;
+  /** Retorno ignorado (`unknown`, não `Promise<void>`): deixa passar `() => m.mutateAsync(…)` direto. */
+  onConfirm: () => unknown;
 }
 
 export default function ConfirmDialog({

@@ -8,6 +8,8 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { useAuth } from "@/_core/hooks/useAuth";
 import Login from "./pages/Login";
+import RedefinirSenha from "./pages/RedefinirSenha";
+import { ROTA_REDEFINIR } from "@shared/recuperacaoSenha";
 import Dashboard from "./pages/Dashboard";
 import PortalDashboard from "./pages/PortalDashboard";
 import Perfil from "./pages/Perfil";
@@ -19,9 +21,6 @@ import Announcements from "./pages/Announcements";
 import BackupManagement from "./pages/BackupManagement";
 import PermissionGroupsManagement from "./pages/PermissionGroupsManagement";
 import TicketDashboard from "./pages/TicketDashboard";
-import Suppliers from "./pages/Suppliers";
-import Products from "./pages/Products";
-import PurchasingTasks from "./pages/PurchasingTasks";
 import LoadingDemo from "./pages/LoadingDemo";
 import LoadingSpinner from "./components/LoadingSpinner";
 import { PageTransition } from "./components/PageTransition";
@@ -29,9 +28,13 @@ import DailyTasks from "./pages/DailyTasks";
 import ItInventory from "./pages/ItInventory";
 import Commercial from "./pages/Commercial";
 import ComercialAssociativismo from "./pages/ComercialAssociativismo";
+import ComercialPedidosCortados from "./pages/ComercialPedidosCortados";
 import ComercialHub from "./pages/ComercialHub";
 import EnvioParcial from "./pages/EnvioParcial";
 import Pescador from "./pages/Pescador";
+import Precificador from "./pages/Precificador";
+import MapaCompras from "./pages/MapaCompras";
+import FornecedoresClassificacao from "./pages/FornecedoresClassificacao";
 import SuperestocadosDashboard from "./pages/SuperestocadosDashboard";
 import SuperestocadosPainelTV from "./pages/SuperestocadosPainelTV";
 import MonitorTV from "./pages/MonitorTV";
@@ -43,10 +46,23 @@ import GestaoNegocios from "./pages/GestaoNegocios";
 import EstoqueHub from "./pages/EstoqueHub";
 import ValidadesCurtasDashboard from "./pages/ValidadesCurtasDashboard";
 import Indicadores from "./pages/Indicadores";
+import Relatorios from "./pages/Relatorios";
+import InfraestruturaMonitoramento from "./pages/InfraestruturaMonitoramento";
+import InfraestruturaPainelTV from "./pages/InfraestruturaPainelTV";
+import InfraestruturaEstatisticasTV from "./pages/InfraestruturaEstatisticasTV";
+import RelatorioVendasFabricante from "./pages/RelatorioVendasFabricante";
+import RelatorioEstoqueQuarentena from "./pages/RelatorioEstoqueQuarentena";
+import RelatorioQuarentenaERP from "./pages/RelatorioQuarentenaERP";
+import RelatorioProdutosERP from "./pages/RelatorioProdutosERP";
+import RelatorioCadastroFiscal from "./pages/RelatorioCadastroFiscal";
 import IndicadoresPedidosLayout from "./pages/IndicadoresPedidosLayout";
+import IndicadoresLayoutsIntegracao from "./pages/IndicadoresLayoutsIntegracao";
+import IndicadoresLayoutsIntegracaoTV from "./pages/IndicadoresLayoutsIntegracaoTV";
+import IndicadoresPedidosLayoutTV from "./pages/IndicadoresPedidosLayoutTV";
 import IndicadoresCortesBi from "./pages/IndicadoresCortesBi";
 import IndicadoresVendasBi from "./pages/IndicadoresVendasBi";
 import IndicadoresIqviaBi from "./pages/IndicadoresIqviaBi";
+import IndicadoresFabricantesBi from "./pages/IndicadoresFabricantesBi";
 import MonitorIntegracoes from "./pages/MonitorIntegracoes";
 import VisoesPowerBi from "./pages/VisoesPowerBi";
 import Contratos from "./pages/Contratos";
@@ -54,9 +70,11 @@ import Repasses from "./pages/Repasses";
 import AdminPanel from "./pages/AdminPanel";
 import AdminSaude from "./pages/AdminSaude";
 import AdminParametros from "./pages/AdminParametros";
+import AdminEmailTemplates from "./pages/AdminEmailTemplates";
+import AdminContasCliente from "./pages/AdminContasCliente";
 import AdminErrorLogs from "./pages/AdminErrorLogs";
 import AdminAssinaturasLicencas from "./pages/AdminAssinaturasLicencas";
-import { PermissionGuard } from "./components/PermissionGuard";
+import { PermissionGuard, AdminGuard } from "./components/PermissionGuard";
 import AppLayout from "./components/layout/AppLayout";
 import { MODULES } from "@shared/permissions";
 
@@ -87,7 +105,78 @@ function ProtectedRoute({ component: Component, bare = false }: { component: Rea
 // Cada wrapper é um componente nomeado com referência estável (não recria a cada render)
 
 function SuportePage() {
-  return <PermissionGuard module={MODULES.SUPORTE}><Dashboard /></PermissionGuard>;
+  /* Indicadores moram DENTRO do painel de Suporte, então a folha deles também abre a rota —
+     o `Dashboard` gateia cada aba por permissão. Ver docs/suporte-indicadores-handoff.md. */
+  return (
+    <PermissionGuard module={MODULES.SUPORTE} anyOf={[MODULES.SUPORTE_INDICADORES]}>
+      <Dashboard />
+    </PermissionGuard>
+  );
+}
+
+/*
+ * Telas de ADMINISTRAÇÃO — embrulhadas no `AdminGuard`.
+ *
+ * Antes era só `ProtectedRoute` (exige sessão e mais nada), e a proteção dependia inteiramente de
+ * cada endpoint conferir o papel. Quando um endpoint esquecia, não havia segunda camada — foi o
+ * caso dos comunicados, em que qualquer funcionário publicava aviso no portal inteiro. A guarda de
+ * tela não substitui a checagem no endpoint (quem chama a API direto não passa por aqui); ela
+ * existe para o portal não oferecer a porta a quem não pode entrar.
+ */
+function AdminAdminPanel() {
+  return <AdminGuard><AdminPanel /></AdminGuard>;
+}
+
+function AdminMonitoramento() {
+  return <AdminGuard><InfraestruturaMonitoramento /></AdminGuard>;
+}
+
+function AdminEstatisticasTV() {
+  return <AdminGuard><InfraestruturaEstatisticasTV /></AdminGuard>;
+}
+
+function AdminMonitoramentoTV() {
+  return <AdminGuard><InfraestruturaPainelTV /></AdminGuard>;
+}
+
+function AdminAdminSaude() {
+  return <AdminGuard><AdminSaude /></AdminGuard>;
+}
+
+function AdminUserManagement() {
+  return <AdminGuard><UserManagement /></AdminGuard>;
+}
+
+function AdminAnnouncements() {
+  return <AdminGuard><Announcements /></AdminGuard>;
+}
+
+function AdminBackupManagement() {
+  return <AdminGuard><BackupManagement /></AdminGuard>;
+}
+
+function AdminAdminParametros() {
+  return <AdminGuard><AdminParametros /></AdminGuard>;
+}
+
+function AdminAdminEmailTemplates() {
+  return <AdminGuard><AdminEmailTemplates /></AdminGuard>;
+}
+
+function AdminAdminContasCliente() {
+  return <AdminGuard><AdminContasCliente /></AdminGuard>;
+}
+
+function AdminAdminErrorLogs() {
+  return <AdminGuard><AdminErrorLogs /></AdminGuard>;
+}
+
+function AdminAdminAssinaturasLicencas() {
+  return <AdminGuard><AdminAssinaturasLicencas /></AdminGuard>;
+}
+
+function AdminPermissionGroupsManagement() {
+  return <AdminGuard><PermissionGroupsManagement /></AdminGuard>;
 }
 
 function SuporteDashboardPage() {
@@ -122,6 +211,10 @@ function ComercialAssociativismoPage() {
   return <PermissionGuard module={MODULES.COMERCIAL_ASSOCIATIVISMO}><ComercialAssociativismo /></PermissionGuard>;
 }
 
+function ComercialPedidosCortadosPage() {
+  return <PermissionGuard module={MODULES.COMERCIAL_PEDIDOS_CORTADOS}><ComercialPedidosCortados /></PermissionGuard>;
+}
+
 function EnvioParcialPage() {
   return <PermissionGuard module={MODULES.ENVIO_PARCIAL}><EnvioParcial /></PermissionGuard>;
 }
@@ -136,6 +229,18 @@ function SuperestocadosPainelTVPage() {
 
 function PescadorPage() {
   return <PermissionGuard module={MODULES.PESCADOR}><Pescador /></PermissionGuard>;
+}
+
+function PrecificadorPage() {
+  return <PermissionGuard module={MODULES.PRECIFICADOR}><Precificador /></PermissionGuard>;
+}
+
+function MapaComprasPage() {
+  return <PermissionGuard module={MODULES.MAPA_COMPRAS}><MapaCompras /></PermissionGuard>;
+}
+
+function FornecedoresClassificacaoPage() {
+  return <PermissionGuard module={MODULES.FORNECEDORES_CLASSIFICACAO}><FornecedoresClassificacao /></PermissionGuard>;
 }
 
 function RupturasPage() {
@@ -182,6 +287,18 @@ function IndicadoresPedidosLayoutPage() {
   return <PermissionGuard module={MODULES.INDICADORES_PEDIDOS_LAYOUT}><IndicadoresPedidosLayout /></PermissionGuard>;
 }
 
+function IndicadoresPedidosLayoutTVPage() {
+  return <PermissionGuard module={MODULES.INDICADORES_PEDIDOS_LAYOUT}><IndicadoresPedidosLayoutTV /></PermissionGuard>;
+}
+
+function IndicadoresLayoutsIntegracaoTVPage() {
+  return <PermissionGuard module={MODULES.INDICADORES_LAYOUTS_INTEGRACAO}><IndicadoresLayoutsIntegracaoTV /></PermissionGuard>;
+}
+
+function IndicadoresLayoutsIntegracaoPage() {
+  return <PermissionGuard module={MODULES.INDICADORES_LAYOUTS_INTEGRACAO}><IndicadoresLayoutsIntegracao /></PermissionGuard>;
+}
+
 function MonitorIntegracoesPage() {
   return <PermissionGuard module={MODULES.INDICADORES_MONITOR_ARQUIVOS}><MonitorIntegracoes /></PermissionGuard>;
 }
@@ -196,6 +313,35 @@ function IndicadoresVendasBiPage() {
 
 function IndicadoresIqviaBiPage() {
   return <PermissionGuard module={MODULES.INDICADORES_IQVIA_BI}><IndicadoresIqviaBi /></PermissionGuard>;
+}
+
+function RelatoriosHubPage() {
+  // Hub que se auto-filtra pelos submódulos — o acesso é encapsulado pelas folhas, como
+  // /indicadores e /comercial. Relatório novo entra pela PERMISSION_TREE, sem tocar aqui.
+  return <Relatorios />;
+}
+
+function RelatorioVendasFabricantePage() {
+  return <PermissionGuard module={MODULES.RELATORIOS_VENDAS_FABRICANTE}><RelatorioVendasFabricante /></PermissionGuard>;
+}
+
+function RelatorioEstoqueQuarentenaPage() {
+  return <PermissionGuard module={MODULES.RELATORIOS_ESTOQUE_QUARENTENA}><RelatorioEstoqueQuarentena /></PermissionGuard>;
+}
+
+function RelatorioQuarentenaERPPage() {
+  return <PermissionGuard module={MODULES.RELATORIOS_QUARENTENA_ERP}><RelatorioQuarentenaERP /></PermissionGuard>;
+}
+function RelatorioProdutosERPPage() {
+  return <PermissionGuard module={MODULES.RELATORIOS_PRODUTOS_ERP}><RelatorioProdutosERP /></PermissionGuard>;
+}
+
+function RelatorioCadastroFiscalPage() {
+  return <PermissionGuard module={MODULES.RELATORIOS_CADASTRO_FISCAL}><RelatorioCadastroFiscal /></PermissionGuard>;
+}
+
+function IndicadoresFabricantesBiPage() {
+  return <PermissionGuard module={MODULES.INDICADORES_FABRICANTES_BI}><IndicadoresFabricantesBi /></PermissionGuard>;
 }
 
 function VisoesPowerBiPage() {
@@ -232,6 +378,9 @@ function Router() {
       </Route>
       
       <Route path="/login" component={Login} />
+      {/* Onde o link do e-mail de recuperação cai. PÚBLICA de propósito: quem esqueceu a senha não
+          tem sessão, e exigir login aqui seria cobrar justamente o que ela não consegue fazer. */}
+      <Route path={ROTA_REDEFINIR} component={RedefinirSenha} />
       
       {/* Main Portal Hub */}
       <Route path="/dashboard">
@@ -260,29 +409,45 @@ function Router() {
 
       {/* Admin Panel - Hub */}
       <Route path="/admin">
-        <ProtectedRoute component={AdminPanel} />
+        <ProtectedRoute component={AdminAdminPanel} />
       </Route>
       {/* Admin - Submódulos independentes */}
       <Route path="/admin/saude">
-        <ProtectedRoute component={AdminSaude} />
+        <ProtectedRoute component={AdminAdminSaude} />
       </Route>
       <Route path="/admin/usuarios">
-        <ProtectedRoute component={UserManagement} />
+        <ProtectedRoute component={AdminUserManagement} />
       </Route>
       <Route path="/admin/comunicados">
-        <ProtectedRoute component={Announcements} />
+        <ProtectedRoute component={AdminAnnouncements} />
       </Route>
       <Route path="/admin/backups">
-        <ProtectedRoute component={BackupManagement} />
+        <ProtectedRoute component={AdminBackupManagement} />
       </Route>
       <Route path="/admin/parametros">
-        <ProtectedRoute component={AdminParametros} />
+        <ProtectedRoute component={AdminAdminParametros} />
+      </Route>
+      <Route path="/admin/emails">
+        <ProtectedRoute component={AdminAdminEmailTemplates} />
+      </Route>
+      <Route path="/admin/contas-cliente">
+        <ProtectedRoute component={AdminAdminContasCliente} />
       </Route>
       <Route path="/admin/logs">
-        <ProtectedRoute component={AdminErrorLogs} />
+        <ProtectedRoute component={AdminAdminErrorLogs} />
+      </Route>
+      {/* Monitoramento da infraestrutura (Grafana do provedor de TI) + o Modo TV dele (tela cheia) */}
+      <Route path="/admin/monitoramento/estatisticas/painel">
+        <ProtectedRoute component={AdminEstatisticasTV} bare />
+      </Route>
+      <Route path="/admin/monitoramento/painel">
+        <ProtectedRoute component={AdminMonitoramentoTV} bare />
+      </Route>
+      <Route path="/admin/monitoramento">
+        <ProtectedRoute component={AdminMonitoramento} />
       </Route>
       <Route path="/admin/assinaturas">
-        <ProtectedRoute component={AdminAssinaturasLicencas} />
+        <ProtectedRoute component={AdminAdminAssinaturasLicencas} />
       </Route>
 
       {/* Projects Management */}
@@ -330,6 +495,9 @@ function Router() {
       <Route path="/comercial/associativismo">
         <ProtectedRoute component={ComercialAssociativismoPage} />
       </Route>
+      <Route path="/comercial/pedidos-cortados">
+        <ProtectedRoute component={ComercialPedidosCortadosPage} />
+      </Route>
       <Route path="/comercial/envio-parcial">
         <ProtectedRoute component={EnvioParcialPage} />
       </Route>
@@ -358,9 +526,22 @@ function Router() {
         <ProtectedRoute component={RupturasPage} />
       </Route>
 
-      {/* Pescador (submódulo de Gestão de Negócios) - painel comercial Clamed SC */}
+      {/* Pescador (submódulo de Gestão de Negócios) - painel comercial Alfa SC */}
       <Route path="/pescador">
         <ProtectedRoute component={PescadorPage} />
+      </Route>
+
+      {/* Precificador (submódulo de Gestão de Negócios) - precificação de produtos por região */}
+      <Route path="/precificador">
+        <ProtectedRoute component={PrecificadorPage} />
+      </Route>
+
+      {/* Mapa de Compras (submódulo de Gestão de Negócios) - sugestão de pedido por fornecedor */}
+      <Route path="/mapa-compras">
+        <ProtectedRoute component={MapaComprasPage} />
+      </Route>
+      <Route path="/negocios/fornecedores">
+        <ProtectedRoute component={FornecedoresClassificacaoPage} />
       </Route>
 
       {/* Validades Curtas (submódulo de Gestão de Negócios) - itens com vencimento próximo */}
@@ -368,15 +549,45 @@ function Router() {
         <ProtectedRoute component={ValidadesCurtasPage} />
       </Route>
 
+      {/* Relatórios - hub de extrações sob demanda (Vendas por Fabricante + futuros) */}
+      <Route path="/relatorios">
+        <ProtectedRoute component={RelatoriosHubPage} />
+      </Route>
+      <Route path="/relatorios/vendas-fabricante">
+        <ProtectedRoute component={RelatorioVendasFabricantePage} />
+      </Route>
+      <Route path="/relatorios/estoque-quarentena">
+        <ProtectedRoute component={RelatorioEstoqueQuarentenaPage} />
+      </Route>
+      <Route path="/relatorios/quarentena-erp">
+        <ProtectedRoute component={RelatorioQuarentenaERPPage} />
+      </Route>
+      <Route path="/relatorios/produtos-erp">
+        <ProtectedRoute component={RelatorioProdutosERPPage} />
+      </Route>
+      <Route path="/relatorios/cadastro-fiscal">
+        <ProtectedRoute component={RelatorioCadastroFiscalPage} />
+      </Route>
+
+
       {/* Indicadores - hub com painéis informativos (Pedidos por Rede + futuros) */}
       <Route path="/indicadores">
         <ProtectedRoute component={IndicadoresHubPage} />
+      </Route>
+      <Route path="/indicadores/pedidos-layout/painel">
+        <ProtectedRoute component={IndicadoresPedidosLayoutTVPage} bare />
       </Route>
       <Route path="/indicadores/pedidos-layout">
         <ProtectedRoute component={IndicadoresPedidosLayoutPage} />
       </Route>
       <Route path="/indicadores/monitor-pedidos">
         <ProtectedRoute component={MonitorIntegracoesPage} />
+      </Route>
+      <Route path="/indicadores/layouts-integracao/painel">
+        <ProtectedRoute component={IndicadoresLayoutsIntegracaoTVPage} bare />
+      </Route>
+      <Route path="/indicadores/layouts-integracao">
+        <ProtectedRoute component={IndicadoresLayoutsIntegracaoPage} />
       </Route>
       {/* Visões Power BI (sub-hub de Indicadores) + relatórios */}
       <Route path="/indicadores/visoes-bi">
@@ -390,6 +601,9 @@ function Router() {
       </Route>
       <Route path="/indicadores/iqvia-bi">
         <ProtectedRoute component={IndicadoresIqviaBiPage} />
+      </Route>
+      <Route path="/indicadores/fabricantes-bi">
+        <ProtectedRoute component={IndicadoresFabricantesBiPage} />
       </Route>
 
       {/* Contratos (submódulo de Gestão de Negócios) - página intermediária */}
@@ -409,7 +623,7 @@ function Router() {
       
       {/* Admin - Permission Groups Management */}
       <Route path="/grupos-permissoes">
-        <ProtectedRoute component={PermissionGroupsManagement} />
+        <ProtectedRoute component={AdminPermissionGroupsManagement} />
       </Route>
 
       {/* Loading Demo (for development) */}
@@ -418,19 +632,6 @@ function Router() {
       {/* Other Modules Placeholders */}
       <Route path="/modulo/rh">
         <ProtectedRoute component={RhPlaceholder} />
-      </Route>
-      {/* Purchasing Module - Redirect to Tarefas */}
-      <Route path="/compras">
-        <Redirect to="/compras/tarefas" />
-      </Route>
-      <Route path="/compras/fornecedores">
-        <ProtectedRoute component={Suppliers} />
-      </Route>
-      <Route path="/compras/produtos">
-        <ProtectedRoute component={Products} />
-      </Route>
-      <Route path="/compras/tarefas">
-        <ProtectedRoute component={PurchasingTasks} />
       </Route>
       <Route path="/modulo/marketing">
         <ProtectedRoute component={MarketingPlaceholder} />

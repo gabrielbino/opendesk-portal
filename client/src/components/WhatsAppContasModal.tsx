@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, QrCode, LogOut, Users } from "lucide-react";
 
+import { contar, plural } from "@/lib/plural";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -123,7 +124,9 @@ export default function WhatsAppContasModal({
                   {c.grupos && c.grupos.length > 0 && (
                     <details className="mt-3">
                       <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                        <Users className="h-3.5 w-3.5" /> {c.grupos.length} grupo(s) visível(is) nesta conta
+                        <Users className="h-3.5 w-3.5" />{" "}
+                        {contar(c.grupos.length, "grupo", "grupos")}{" "}
+                        {plural(c.grupos.length, "visível", "visíveis")} nesta conta
                       </summary>
                       <ul className="mt-1.5 max-h-40 space-y-0.5 overflow-y-auto pl-5 text-[11px] text-muted-foreground">
                         {c.grupos.map((g, i) => (

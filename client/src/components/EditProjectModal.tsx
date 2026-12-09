@@ -12,6 +12,7 @@ import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { useConfirmacao } from "@/hooks/useConfirmacao";
 
 interface EditProjectModalProps {
   open: boolean;
@@ -22,7 +23,9 @@ interface EditProjectModalProps {
 
 export default function EditProjectModal({ open, onOpenChange, projectId, onSuccess }: EditProjectModalProps) {
   const utils = trpc.useUtils();
-  
+  /* Antes do `return` de carregando: gancho não pode ficar depois de saída antecipada. */
+  const confirmacao = useConfirmacao();
+
   // Fetch project data
   const { data: project, isLoading: projectLoading } = trpc.projects.getById.useQuery(
     { id: projectId },
@@ -199,10 +202,14 @@ export default function EditProjectModal({ open, onOpenChange, projectId, onSucc
     });
   };
 
-  const handleDeletePhase = (phaseId: number) => {
-    if (confirm("Tem certeza que deseja remover esta fase?")) {
-      deletePhaseMutation.mutate({ id: phaseId, projectId });
-    }
+  const handleDeletePhase = (phaseId: number, phaseName: string) => {
+    confirmacao.confirmar({
+      title: `Remover a fase "${phaseName}"?`,
+      description: "A fase sai do cronograma do projeto. Não dá para desfazer.",
+      confirmLabel: "Remover",
+      destructive: true,
+      onConfirm: () => deletePhaseMutation.mutateAsync({ id: phaseId, projectId }),
+    });
   };
 
   if (projectLoading || phasesLoading) {
@@ -400,7 +407,7 @@ export default function EditProjectModal({ open, onOpenChange, projectId, onSucc
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => handleDeletePhase(phase.id)}
+                        onClick={() => handleDeletePhase(phase.id, phase.name)}
                         disabled={deletePhaseMutation.isPending}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -481,6 +488,7 @@ export default function EditProjectModal({ open, onOpenChange, projectId, onSucc
             </Button>
           </div>
         </form>
+        {confirmacao.dialogo}
       </DialogContent>
     </Dialog>
   );

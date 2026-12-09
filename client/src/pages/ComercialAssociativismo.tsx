@@ -13,10 +13,14 @@ import {
   UserMinus,
   RefreshCw,
   FileDown,
+  Building2,
+  AlertTriangle,
 } from "lucide-react";
 
+import { contar, plural } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -31,21 +35,41 @@ import { Checkbox } from "@/components/ui/checkbox";
 import KpiGrid from "@/components/KpiGrid";
 import KpiCard from "@/components/templates/KpiCard";
 import PanelHeader from "@/components/PanelHeader";
-import SegmentedTabs from "@/components/SegmentedTabs";
 import { DataTablePagination } from "@/components/DataTablePagination";
 import { DATA_TABLE_SHELL, DATA_TABLE_EL, DATA_TABLE_HEAD_ROW } from "@/components/dataTable";
 import type { ItemReconc } from "@shared/associativismo";
+import { formatarCnpj } from "@shared/cnpj";
 
-type Balde = "cadastrar" | "remover" | "ja";
+type Balde = "cadastrar" | "remover" | "sem" | "ja" | "invalidos";
 const PAGE_SIZE = 25;
 
-/** Formata CNPJ 14 dígitos como 00.000.000/0000-00 (só visual; o dado é o dígito puro). */
-function fmtCnpj(c: string): string {
-  if (c.length !== 14) return c;
-  return `${c.slice(0, 2)}.${c.slice(2, 5)}.${c.slice(5, 8)}/${c.slice(8, 12)}-${c.slice(12)}`;
-}
 const grupoLabel = (cod: number | null, desc: string | null) =>
   cod == null ? "—" : `${desc || "(sem descrição)"} · ${cod}`;
+
+const TITULO_BALDE: Record<Balde, string> = {
+  cadastrar: "A cadastrar no grupo",
+  remover: "A remover do grupo",
+  sem: "Sem cadastro no ERP",
+  ja: "Já no grupo",
+  invalidos: "CNPJs inválidos",
+};
+
+/** Planilha com a 1ª coluna (CNPJ) como TEXTO — preserva o zero à esquerda ao abrir no Excel. */
+function folha(aoa: (string | number)[][], larguras: number[]) {
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!cols"] = larguras.map((wch) => ({ wch }));
+  ws["!autofilter"] = {
+    ref: XLSX.utils.encode_range({ s: { c: 0, r: 0 }, e: { c: larguras.length - 1, r: aoa.length - 1 } }),
+  };
+  for (let r = 1; r < aoa.length; r++) {
+    const ref = XLSX.utils.encode_cell({ c: 0, r });
+    if (ws[ref]) {
+      ws[ref]!.t = "s";
+      ws[ref]!.z = "@";
+    }
+  }
+  return ws;
+}
 
 export default function ComercialAssociativismo() {
   const [, setLocation] = useLocation();
@@ -78,12 +102,15 @@ export default function ComercialAssociativismo() {
       const wb = XLSX.read(buf, { type: "array" });
       const ws = wb.Sheets[wb.SheetNames[0]!];
       const linhas = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, blankrows: false, raw: false });
+      /* Vai TUDO que tiver dígito: quem decide se é CNPJ (completando zero perdido) ou inválido é a
+         regra do servidor (`shared/associativismo.ts`). Cortar aqui por tamanho escondia da tela o
+         CNPJ que o Excel encurtou. O cabeçalho "CNPJ" não tem dígito e fica de fora. */
       const lista: string[] = [];
       for (const l of linhas) {
         const c = Array.isArray(l) ? l[0] : undefined;
         if (c == null) continue;
         const dig = String(c).replace(/\D/g, "");
-        if (dig.length >= 11) lista.push(dig); // pula o cabeçalho "CNPJ" (sem dígito)
+        if (dig) lista.push(dig);
       }
       if (lista.length === 0) {
         toast.error("Nenhum CNPJ encontrado na 1ª coluna da planilha.");
@@ -92,19 +119,26 @@ export default function ComercialAssociativismo() {
       setCnpjs(lista);
       setFileName(file.name);
       reconc.reset();
-      toast.success(`${lista.length} CNPJ(s) lidos de "${file.name}".`);
+      toast.success(
+        `${contar(lista.length, "CNPJ", "CNPJs")} ${plural(lista.length, "lido", "lidos")} de "${file.name}".`,
+      );
     } catch {
       toast.error("Não consegui ler a planilha. Use .xlsx ou .csv com os CNPJs na 1ª coluna.");
     }
   }
 
   function baixarModelo() {
-    const ws = XLSX.utils.aoa_to_sheet([["CNPJ"], ["02215338000277"]]);
+    const ws = XLSX.utils.aoa_to_sheet([["CNPJ"], ["09768039000209"]]);
     ws["!cols"] = [{ wch: 22 }];
     for (const ref of ["A1", "A2"]) if (ws[ref]) { ws[ref]!.t = "s"; ws[ref]!.z = "@"; }
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "CNPJs");
     XLSX.writeFile(wb, "modelo-associativismo.xlsx");
+  }
+
+  function irPara(b: Balde) {
+    setBalde(b);
+    setPage(1);
   }
 
   function conferir() {
@@ -115,21 +149,32 @@ export default function ComercialAssociativismo() {
     reconc.mutate({ codGrupos, cnpjs });
   }
 
+  /*
+    Um arquivo, uma aba por destinatário: "Ações no grupo" (mover/remover, para quem cuida do
+    associativismo) e "Cadastrar no ERP" (cliente novo, para quem cadastra cliente) — cada um filtra
+    só o que é seu. "CNPJs inválidos" vai junto quando houver, para alguém corrigir a planilha.
+    A coluna "Na planilha" mostra como o CNPJ veio quando o portal completou os zeros à esquerda.
+  */
   function exportarAcoes() {
     if (!resultado) return;
-    const aoa: (string | number)[][] = [["CNPJ", "Ação", "Grupo atual"]];
-    for (const i of resultado.aCadastrar) aoa.push([i.cnpj, "CADASTRAR", i.grupoAtualCod ?? "", i.grupoAtualDesc ?? ""]);
-    for (const i of resultado.aRemover) aoa.push([i.cnpj, "REMOVER", i.grupoAtualCod ?? "", i.grupoAtualDesc ?? ""]);
-    if (aoa.length === 1) return toast.info("Sem ações a exportar (nada a cadastrar ou remover).");
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [{ wch: 22 }, { wch: 12 }, { wch: 14 }, { wch: 30 }];
-    ws["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { c: 0, r: 0 }, e: { c: 3, r: aoa.length - 1 } }) };
-    for (let r = 1; r < aoa.length; r++) {
-      const ref = XLSX.utils.encode_cell({ c: 0, r });
-      if (ws[ref]) { ws[ref]!.t = "s"; ws[ref]!.z = "@"; }
+    const naPlanilha = (i: ItemReconc) => i.corrigidoDe ?? "";
+    const acoes: (string | number)[][] = [["CNPJ", "Ação", "Cód. grupo atual", "Grupo atual", "Na planilha"]];
+    for (const i of resultado.aCadastrar)
+      acoes.push([i.cnpj, "CADASTRAR NO GRUPO", i.grupoAtualCod ?? "", i.grupoAtualDesc ?? "", naPlanilha(i)]);
+    for (const i of resultado.aRemover)
+      acoes.push([i.cnpj, "REMOVER DO GRUPO", i.grupoAtualCod ?? "", i.grupoAtualDesc ?? "", ""]);
+    const cadastro: (string | number)[][] = [["CNPJ", "Ação", "Na planilha"]];
+    for (const i of resultado.semCadastro) cadastro.push([i.cnpj, "CADASTRAR NO ERP", naPlanilha(i)]);
+    const invalidos: (string | number)[][] = [["Valor na planilha", "Situação"]];
+    for (const v of resultado.invalidos) invalidos.push([v, "CNPJ INVÁLIDO — conferir a planilha"]);
+
+    if (acoes.length === 1 && cadastro.length === 1 && invalidos.length === 1) {
+      return toast.info("Sem ações a exportar (nada a cadastrar, remover ou revisar).");
     }
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Ações");
+    if (acoes.length > 1) XLSX.utils.book_append_sheet(wb, folha(acoes, [22, 20, 16, 30, 18]), "Ações no grupo");
+    if (cadastro.length > 1) XLSX.utils.book_append_sheet(wb, folha(cadastro, [22, 18, 18]), "Cadastrar no ERP");
+    if (invalidos.length > 1) XLSX.utils.book_append_sheet(wb, folha(invalidos, [22, 36]), "CNPJs inválidos");
     const nomeBase =
       resultado.grupos.length === 1
         ? resultado.grupos[0]!.desc || String(resultado.grupos[0]!.cod)
@@ -139,7 +184,19 @@ export default function ComercialAssociativismo() {
 
   const lista: ItemReconc[] = useMemo(() => {
     if (!resultado) return [];
-    return balde === "cadastrar" ? resultado.aCadastrar : balde === "remover" ? resultado.aRemover : resultado.jaNoGrupo;
+    switch (balde) {
+      case "cadastrar":
+        return resultado.aCadastrar;
+      case "remover":
+        return resultado.aRemover;
+      case "sem":
+        return resultado.semCadastro;
+      case "ja":
+        return resultado.jaNoGrupo;
+      case "invalidos":
+        /* Inválido não é CNPJ: vira item só para reaproveitar a mesma tabela e paginação. */
+        return resultado.invalidos.map((v) => ({ cnpj: v, grupoAtualCod: null, grupoAtualDesc: null }));
+    }
   }, [resultado, balde]);
   const listaPagina = useMemo(() => lista.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [lista, page]);
 
@@ -155,7 +212,7 @@ export default function ComercialAssociativismo() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-background">
-      <div className="mx-auto max-w-5xl space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-4")}>
         {/* Header */}
         <PanelHeader
           onBack={() => setLocation("/comercial")}
@@ -168,7 +225,7 @@ export default function ComercialAssociativismo() {
         <div className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:p-5 lg:grid-cols-2">
           {/* Grupo alvo */}
           <div className="space-y-1.5">
-            <label className="text-sm font-medium text-foreground">1. Grupo(s) de associativismo</label>
+            <label className="text-sm font-medium text-foreground">1. Grupos de associativismo</label>
             <Popover open={comboOpen} onOpenChange={setComboOpen}>
               <PopoverTrigger asChild>
                 <Button
@@ -190,7 +247,8 @@ export default function ComercialAssociativismo() {
                   <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+              {/* Tailwind v4: `w-(--var)`; com colchetes a classe não é gerada (cai no w-72). */}
+              <PopoverContent className="w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] p-0" align="start">
                 <Command>
                   <CommandInput placeholder="Buscar grupo…" />
                   <CommandList>
@@ -221,8 +279,9 @@ export default function ComercialAssociativismo() {
             </Popover>
             <p className="text-[11px] text-muted-foreground">
               {codGrupos.length > 0
-                ? `${clientesNoEscopo} cliente(s) hoje no(s) grupo(s) selecionado(s).`
-                : "A planilha define quem DEVE estar no(s) grupo(s) selecionado(s)."}
+                ? `${contar(clientesNoEscopo, "cliente", "clientes")} hoje ` +
+                  `${plural(codGrupos.length, "no grupo selecionado", "nos grupos selecionados")}.`
+                : "A planilha define quem DEVE estar nos grupos selecionados."}
             </p>
           </div>
 
@@ -248,7 +307,7 @@ export default function ComercialAssociativismo() {
             </div>
             {fileName ? (
               <p className="inline-flex items-center gap-1.5 text-[11px] text-emerald-600">
-                <FileSpreadsheet className="h-3.5 w-3.5" /> {fileName} · {cnpjs.length} CNPJ(s)
+                <FileSpreadsheet className="h-3.5 w-3.5" /> {fileName} · {contar(cnpjs.length, "CNPJ", "CNPJs")}
               </p>
             ) : (
               <p className="text-[11px] text-muted-foreground">1 coluna “CNPJ” (com ou sem máscara). .xlsx ou .csv.</p>
@@ -277,13 +336,16 @@ export default function ComercialAssociativismo() {
         {/* Resultado */}
         {resultado && (
           <>
-            <KpiGrid cols={3}>
+            {/* Os cartões abrem a aba do balde — o número e a lista que ele resume ficam a um clique. */}
+            <KpiGrid cols={4}>
               <KpiCard
                 title="Já no grupo"
                 value={resultado.jaNoGrupo.length}
                 icon={<CheckCircle2 />}
                 iconColor="text-emerald-600"
                 sublabel="nenhuma ação"
+                onClick={() => irPara("ja")}
+                active={balde === "ja"}
               />
               <KpiCard
                 title="A cadastrar"
@@ -291,7 +353,9 @@ export default function ComercialAssociativismo() {
                 icon={<UserPlus />}
                 iconColor="text-indigo-600"
                 valueClassName={resultado.aCadastrar.length > 0 ? "text-indigo-600" : undefined}
-                sublabel="mover para este grupo"
+                sublabel="têm cadastro; mover para o grupo"
+                onClick={() => irPara("cadastrar")}
+                active={balde === "cadastrar"}
               />
               <KpiCard
                 title="A remover"
@@ -300,6 +364,18 @@ export default function ComercialAssociativismo() {
                 iconColor="text-rose-600"
                 valueClassName={resultado.aRemover.length > 0 ? "text-rose-600" : undefined}
                 sublabel="estão no grupo, fora da planilha"
+                onClick={() => irPara("remover")}
+                active={balde === "remover"}
+              />
+              <KpiCard
+                title="Sem cadastro no ERP"
+                value={resultado.semCadastro.length}
+                icon={<Building2 />}
+                iconColor="text-amber-600"
+                tone={resultado.semCadastro.length > 0 ? "warning" : "default"}
+                sublabel="cadastrar o cliente antes de pôr no grupo"
+                onClick={() => irPara("sem")}
+                active={balde === "sem"}
               />
             </KpiGrid>
 
@@ -316,8 +392,29 @@ export default function ComercialAssociativismo() {
                       : `${resultado.grupos.length} grupos`}
                   </h2>
                   <p className="text-[11px] text-muted-foreground">
-                    {resultado.totalPlanilha} CNPJ(s) na planilha
-                    {resultado.ignorados > 0 ? ` · ${resultado.ignorados} fora da base (ignorados)` : ""}
+                    {contar(resultado.totalPlanilha, "CNPJ", "CNPJs")} na planilha
+                    {resultado.corrigidos > 0 && (
+                      <span className="text-amber-700 dark:text-amber-400">
+                        {" · "}
+                        {contar(resultado.corrigidos, "CNPJ", "CNPJs")} com zero à esquerda completado
+                      </span>
+                    )}
+                    {/* Inválidos não têm cartão (não são uma ação): a contagem é o acesso à lista. */}
+                    {resultado.invalidos.length > 0 && (
+                      <>
+                        {" · "}
+                        <button
+                          type="button"
+                          onClick={() => irPara("invalidos")}
+                          className={cn(
+                            "text-rose-600 underline-offset-2 hover:underline",
+                            balde === "invalidos" && "font-semibold underline",
+                          )}
+                        >
+                          {contar(resultado.invalidos.length, "valor inválido", "valores inválidos")}
+                        </button>
+                      </>
+                    )}
                   </p>
                 </div>
                 <Button size="sm" variant="outline" onClick={exportarAcoes}>
@@ -325,18 +422,22 @@ export default function ComercialAssociativismo() {
                 </Button>
               </div>
 
-              <SegmentedTabs
-                value={balde}
-                onValueChange={(v) => {
-                  setBalde(v as Balde);
-                  setPage(1);
-                }}
-                options={[
-                  { value: "cadastrar", label: `A cadastrar (${resultado.aCadastrar.length})` },
-                  { value: "remover", label: `A remover (${resultado.aRemover.length})` },
-                  { value: "ja", label: `Já no grupo (${resultado.jaNoGrupo.length})` },
-                ]}
-              />
+              {/* Sem abas: os cartões de KPI acima são a navegação (clicar abre a lista do balde), e
+                  este título diz qual lista está aberta. Abas repetiriam os mesmos 4 números. */}
+              <div className="flex flex-wrap items-baseline gap-x-2 border-t border-border pt-3">
+                <h3 className="text-sm font-semibold text-foreground">{TITULO_BALDE[balde]}</h3>
+                <span className="text-[11px] tabular-nums text-muted-foreground">
+                  {contar(lista.length, balde === "invalidos" ? "valor" : "CNPJ", balde === "invalidos" ? "valores" : "CNPJs")}
+                </span>
+              </div>
+
+              {balde === "invalidos" && lista.length > 0 && (
+                <p className="mt-2 flex items-start gap-1.5 text-[11px] text-rose-600">
+                  <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+                  Estes valores não formam um CNPJ (o dígito verificador não fecha, nem completando zeros à
+                  esquerda). Confira a planilha — não entram em nenhum outro balde.
+                </p>
+              )}
 
               {lista.length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">Nada neste balde.</p>
@@ -346,10 +447,16 @@ export default function ComercialAssociativismo() {
                     <table className={DATA_TABLE_EL}>
                       <thead>
                         <tr className={DATA_TABLE_HEAD_ROW}>
-                          <th className="px-3 py-2 text-left">CNPJ</th>
-                          <th className="px-3 py-2 text-left">
-                            {balde === "cadastrar" ? "Sai do grupo (atual)" : "Grupo atual"}
-                          </th>
+                          <th className="px-3 py-2 text-left">{balde === "invalidos" ? "Valor na planilha" : "CNPJ"}</th>
+                          {balde !== "invalidos" && (
+                            <th className="px-3 py-2 text-left">
+                              {balde === "cadastrar"
+                                ? "Sai do grupo (atual)"
+                                : balde === "sem"
+                                  ? "Ação"
+                                  : "Grupo atual"}
+                            </th>
+                          )}
                         </tr>
                       </thead>
                       <tbody>
@@ -358,8 +465,26 @@ export default function ComercialAssociativismo() {
                             key={i.cnpj}
                             className={cn(idx % 2 === 1 && "bg-slate-50 dark:bg-slate-900/40")}
                           >
-                            <td className="px-3 py-2 font-mono tabular-nums text-foreground">{fmtCnpj(i.cnpj)}</td>
-                            <td className="px-3 py-2 text-muted-foreground">{grupoLabel(i.grupoAtualCod, i.grupoAtualDesc)}</td>
+                            <td className="px-3 py-2 font-mono tabular-nums text-foreground">
+                              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                {balde === "invalidos" ? i.cnpj : formatarCnpj(i.cnpj)}
+                                {/* Destaque do que o portal EDITOU: o operador precisa saber que a
+                                    planilha dele tinha outro valor nesta linha. */}
+                                {i.corrigidoDe && (
+                                  <span
+                                    className="rounded bg-amber-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                                    title={`Na planilha: ${i.corrigidoDe}. O portal completou os zeros à esquerda que o Excel tirou.`}
+                                  >
+                                    corrigido · era {i.corrigidoDe}
+                                  </span>
+                                )}
+                              </span>
+                            </td>
+                            {balde !== "invalidos" && (
+                              <td className="px-3 py-2 text-muted-foreground">
+                                {balde === "sem" ? "Cadastrar no ERP" : grupoLabel(i.grupoAtualCod, i.grupoAtualDesc)}
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>

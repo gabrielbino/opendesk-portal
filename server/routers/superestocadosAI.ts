@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { eq, and, desc, gt, sql } from "drizzle-orm";
 
 import { ACTIONS, MODULES } from "@shared/permissions";
+import { hojeSP } from "@shared/datas";
 import { protectedProcedure, router } from "../_core/trpc";
 import { requirePermission } from "../permissionMiddleware";
 import { invokeLLM } from "../_core/llm";
@@ -156,7 +157,7 @@ function buildProactiveInsights(
   });
 
   // Find products with expiring lots
-  const today = new Date().toISOString().slice(0, 10);
+  const today = hojeSP();
   const expiringProducts = products
     .filter((p) => p.loteVencimento && p.loteVencimento <= today.slice(0, 7) + "-31" && p.loteEstoque > 0)
     .sort((a, b) => (a.loteVencimento ?? "").localeCompare(b.loteVencimento ?? ""));
@@ -453,7 +454,7 @@ export const superestocadosAIRouter = router({
       content += `Gerado automaticamente pelo sistema OpenDesk.\n`;
 
       const base64 = Buffer.from(content, "utf-8").toString("base64");
-      const filename = `assistente_superestocados_${session.region}_${new Date().toISOString().split("T")[0]}.txt`;
+      const filename = `assistente_superestocados_${session.region}_${hojeSP()}.txt`;
 
       return { base64, filename };
     }),

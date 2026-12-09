@@ -5,6 +5,7 @@ import {
   avaliarGeracao,
   avaliarPrazo,
   calcularStatusGeracao,
+  DIAS_DORMENTE,
   calcularStatusPainel,
   classificarExtensao,
   formatarDuracaoMin,
@@ -12,6 +13,7 @@ import {
   msgAgregadoPedidos,
   normalizarExtensao,
   parseArquivo,
+  ultimaAtividade,
   type ResumoConfig,
 } from "@shared/monitorArquivos";
 import type { Agenda } from "@shared/agenda";
@@ -22,6 +24,7 @@ const RESUMO_VAZIO: ResumoConfig = {
   qtdAtrasados: 0,
   ultimaCaiuEm: null,
   ultimaLidaEm: null,
+  ultimaPastaMtime: null,
 };
 
 // Agenda "sempre ativa" para isolar a lógica de status da agenda.
@@ -164,6 +167,73 @@ describe("calcularStatusPainel", () => {
   });
 });
 
+describe("calcularStatusPainel — dormente (sem pedidos há ~1 mês)", () => {
+  const agora = new Date("2026-07-06T12:00:00Z");
+  const diasAtras = (d: number) => new Date(agora.getTime() - d * 86_400_000).toISOString();
+  const status = (resumo: Partial<ResumoConfig>) =>
+    calcularStatusPainel({
+      agenda: AGENDA_24_7,
+      gapSemPedidoMin: 60,
+      resumo: { ...RESUMO_VAZIO, ...resumo },
+      coletorOnline: true,
+      agora,
+    });
+
+  it("marca dormente quando o último pedido passou de 28 dias", () => {
+    const s = status({ ultimaCaiuEm: diasAtras(40) });
+    expect(s.cor).toBe("dormente");
+    expect(s.detalhe).toMatch(/Sem pedidos há 40 dias/);
+  });
+
+  it("no limite: 28 dias já é dormente; 27 ainda é amarelo", () => {
+    expect(status({ ultimaCaiuEm: diasAtras(DIAS_DORMENTE) }).cor).toBe("dormente");
+    expect(status({ ultimaCaiuEm: diasAtras(DIAS_DORMENTE - 1) }).cor).toBe("amarelo");
+  });
+
+  it("se caiu pedido recente, NÃO entra (é o que o negócio pediu)", () => {
+    expect(status({ ultimaCaiuEm: diasAtras(0) }).cor).toBe("verde");
+    expect(status({ ultimaCaiuEm: diasAtras(2) }).cor).toBe("amarelo");
+  });
+
+  it("sem evento nenhum, usa o mtime da pasta (o histórico é podado aos 30 dias)", () => {
+    const s = status({ ultimaCaiuEm: null, ultimaPastaMtime: diasAtras(1374) });
+    expect(s.cor).toBe("dormente");
+    expect(s.detalhe).toMatch(/1374 dias/);
+  });
+
+  it("pasta mexida recentemente e sem evento continua 'sem pedidos hoje'", () => {
+    expect(status({ ultimaCaiuEm: null, ultimaPastaMtime: diasAtras(3) }).cor).toBe("amarelo");
+  });
+
+  it("o último pedido tem precedência sobre o mtime da pasta (mesma âncora do card)", () => {
+    // Pasta mexida hoje (arquivo lido/removido), mas o último PEDIDO foi há 40 dias.
+    const s = status({ ultimaCaiuEm: diasAtras(40), ultimaPastaMtime: diasAtras(0) });
+    expect(s.cor).toBe("dormente");
+    expect(ultimaAtividade({ ...RESUMO_VAZIO, ultimaCaiuEm: diasAtras(40), ultimaPastaMtime: diasAtras(0) }))
+      .toBe(diasAtras(40));
+  });
+
+  it("pedido TRAVADO vence dormente (urgência primeiro)", () => {
+    const s = status({
+      ultimaCaiuEm: diasAtras(40),
+      atrasadoMaisAntigo: { nomeBase: "PED123", caiuEm: diasAtras(40) },
+      qtdAtrasados: 1,
+    });
+    expect(s.cor).toBe("vermelho");
+  });
+
+  it("coletor offline continua inativo, mesmo dormente", () => {
+    const s = calcularStatusPainel({
+      agenda: AGENDA_24_7,
+      gapSemPedidoMin: 60,
+      resumo: { ...RESUMO_VAZIO, ultimaCaiuEm: diasAtras(40) },
+      coletorOnline: false,
+      agora,
+    });
+    expect(s.cor).toBe("inativo");
+  });
+});
+
 describe("avaliarAlertaAgregado (1 mensagem por integração)", () => {
   const agora = new Date("2026-07-06T13:00:00Z");
   const base = { realertaMin: 30, podeAlertar: true, agora };
@@ -204,13 +274,13 @@ describe("mensagens agregadas de WhatsApp", () => {
   const agora = new Date("2026-07-06T17:03:00Z"); // 14:03 SP
   it("pedidos: contagem genérica (sem nome) + mais antigo", () => {
     const caiu = new Date(agora.getTime() - 47 * 60000);
-    const m = msgAgregadoPedidos("Clamed - SC", 3, caiu, agora, "alerta");
+    const m = msgAgregadoPedidos("Alfa - SC", 3, caiu, agora, "alerta");
     expect(m).toContain("3 pedidos");
     expect(m).toContain("47min");
     expect(m).not.toMatch(/\d{5}_\d/); // não cita código de pedido
   });
   it("pedidos: resolvido", () => {
-    expect(msgAgregadoPedidos("Clamed - SC", 0, null, agora, "resolvido")).toContain("lidos");
+    expect(msgAgregadoPedidos("Alfa - SC", 0, null, agora, "resolvido")).toContain("lidos");
   });
   it("listas: contagem + rótulos", () => {
     const m = msgAgregadoListas("Rede X", 2, ["Preços", "Estoque"], "alerta");

@@ -1,6 +1,7 @@
 import { getDb } from "./db";
 import { systemErrorLogs } from "../drizzle/schema";
 import { desc, eq, and, sql } from "drizzle-orm";
+import { somaSql } from "./db/sqlAgregados";
 
 /**
  * Servico de logging de erros do sistema.
@@ -124,7 +125,7 @@ export async function countUnresolvedByModule() {
   return db
     .select({
       module: systemErrorLogs.module,
-      count: sql<number>`COUNT(*)`,
+      count: somaSql(sql`COUNT(*)`),
     })
     .from(systemErrorLogs)
     .where(eq(systemErrorLogs.resolved, 0))

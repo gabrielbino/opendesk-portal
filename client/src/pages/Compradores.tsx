@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 import { Button } from "@/components/ui/button";
 import PanelHeader from "@/components/PanelHeader";
 import { Input } from "@/components/ui/input";
@@ -75,7 +76,7 @@ export default function Compradores() {
 
   return (
     <div className="min-h-screen w-full bg-[var(--background)]">
-      <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] space-y-6 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-6")}>
         <PanelHeader
           onBack={() => setLocation("/negocios")}
           backLabel="Gestão de Negócios"

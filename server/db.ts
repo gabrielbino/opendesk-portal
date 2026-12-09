@@ -1,6 +1,17 @@
 import { eq, desc, asc, and, or, like, sql, gte, gt, lt, lte, ne, isNull, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import mysql from "mysql2/promise";
+import { naJanela, numeroSql, somaSql, textoSql } from "./db/sqlAgregados";
+import { condicaoIntervalo, condicoesFiltro } from "./db/suporteFiltros";
+import { STATUS_ACOMPANHADOS, STATUS_VIVOS } from "@shared/chatFila";
+import {
+  contarPorStatus,
+  PRIORIDADE_STATUS,
+  statusEfetivo,
+  type StatusOperador,
+} from "@shared/chatOperadores";
+import { type FiltrosChamado, type IntervaloData } from "@shared/suporteFiltros";
+import { fimDoDia, hojeSP, inicioDoDia, somarDias } from "@shared/datas";
+import { janelaDoIntervalo, marcosDaTransicao } from "@shared/suporteIndicadores";
 import { 
   InsertUser, users, User,
   tickets, InsertTicket, Ticket,
@@ -8,29 +19,19 @@ import {
   activities, InsertActivity, Activity,
   attachments, InsertAttachment, Attachment,
   announcements, InsertAnnouncement, Announcement,
+  announcementReads,
   projects, InsertProject, Project,
   projectPhases, InsertProjectPhase, ProjectPhase,
   projectComments, InsertProjectComment, ProjectComment,
   dailyTasks, InsertDailyTask, DailyTask,
   permissionGroups, InsertPermissionGroup, PermissionGroup,
   departments, InsertDepartment, Department,
-  suppliers, InsertSupplier, Supplier,
-  products, InsertProduct, Product,
-  quotations, InsertQuotation, Quotation,
-  purchaseOrders, InsertPurchaseOrder, PurchaseOrder,
-  purchaseOrderItems, InsertPurchaseOrderItem, PurchaseOrderItem,
   chatRatings, InsertChatRating, ChatRating,
   projectActivityHistory, InsertProjectActivityHistory, ProjectActivityHistory,
   ticketEvaluations, InsertTicketEvaluation, TicketEvaluation,
   projectAttachments, InsertProjectAttachment, ProjectAttachment
 } from "../drizzle/schema";
 import * as schema from "../drizzle/schema";
-const purchasingTasks = (schema as any).purchasingTasks;
-type PurchasingTask = any;
-type InsertPurchasingTask = any;
-const kanbanColumnSettings = (schema as any).kanbanColumnSettings;
-type KanbanColumnSetting = any;
-type InsertKanbanColumnSetting = any;
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -49,12 +50,7 @@ export async function getDb() {
       const connStr = /[?&]timezone=/i.test(base)
         ? base
         : base + (base.includes("?") ? "&" : "?") + "timezone=Z";
-      // TLS: obrigatório em bancos gerenciados (ex.: TiDB Cloud). Ativa automático quando o host
-      // é TiDB, ou explicitamente com DATABASE_SSL=true. Usa a cadeia de CAs pública do Node.
-      const useSsl = process.env.DATABASE_SSL === "true" || /tidbcloud\.com/i.test(base);
-      _db = useSsl
-        ? drizzle(mysql.createPool({ uri: connStr, ssl: { minVersion: "TLSv1.2" } }))
-        : drizzle(connStr);
+      _db = drizzle(connStr);
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);
       _db = null;
@@ -65,14 +61,28 @@ export async function getDb() {
 
 // ============ USER QUERIES ============
 
+/**
+ * Cria um usuário interno.
+ *
+ * Atenção: o grupo entra INTEIRO (`grupo`), não como id. O modelo de permissão do portal é
+ * cópia-na-atribuição: `sys_usuarios.permissions` guarda uma cópia do que o grupo tinha no momento
+ * da atribuição, e é essa cópia que o `requirePermission` lê no servidor. Receber só o id deixava
+ * passar a versão que gravava `groupId` e esquecia `permissions`.
+ *
+ * E o sintoma disso era pior que "sem acesso": o `auth.me` MESCLA as permissões do grupo na
+ * resposta (`{...grupo, ...usuario}`), então o portal do recém-criado DESENHARIA os cards dos
+ * módulos do grupo e cada chamada dentro deles voltaria FORBIDDEN — tela que promete o que o
+ * servidor recusa. Com o grupo inteiro na assinatura, os dois campos saem do mesmo objeto e não há
+ * como escrever um sem o outro. (Medido em set/2026: os 55 usuários de produção estavam em dia com
+ * o grupo, então a divergência ainda não tinha chegado a ninguém.)
+ */
 export async function createUser(user: {
   name: string;
   email: string;
   passwordHash: string;
   departmentId?: number;
-  groupId?: number;
+  grupo?: { id: number; permissions: unknown } | null;
   role?: 'user' | 'admin';
-  approvalStatus?: 'pending' | 'approved' | 'rejected';
 }): Promise<User | null> {
   const db = await getDb();
   if (!db) return null;
@@ -84,9 +94,8 @@ export async function createUser(user: {
       passwordHash: user.passwordHash,
       loginMethod: 'internal',
       role: user.role || 'user',
-      approvalStatus: user.approvalStatus || 'pending',
       departmentId: user.departmentId,
-      groupId: user.groupId,
+      groupId: user.grupo?.id,
     });
     
     const insertId = result[0].insertId;
@@ -135,7 +144,6 @@ export async function upsertOAuthUser(user: {
         email: user.email || `${user.openId}@oauth.local`,
         loginMethod: 'oauth',
         role: user.openId === ENV.ownerOpenId ? 'admin' : 'user',
-        approvalStatus: 'approved', // OAuth users are auto-approved
         lastSignedIn: new Date(),
       });
     }
@@ -196,6 +204,15 @@ export async function getAllUsers() {
   return await db.select().from(users).orderBy(users.name);
 }
 
+/** Mapa leve id→foto, SÓ de quem tem foto (payload pequeno). Pra mostrar avatar de terceiros em listas/chamados. */
+export async function getUserAvatars(): Promise<{ id: number; avatarUrl: string }[]> {
+  const db = await getDb();
+  if (!db) return [];
+
+  const rows = await db.select({ id: users.id, avatarUrl: users.avatarUrl }).from(users);
+  return rows.filter((r): r is { id: number; avatarUrl: string } => typeof r.avatarUrl === "string" && r.avatarUrl.length > 0);
+}
+
 export async function getUsersByRole(role: 'admin' | 'user') {
   const db = await getDb();
   if (!db) return [];
@@ -205,35 +222,52 @@ export async function getUsersByRole(role: 'admin' | 'user') {
     .orderBy(users.name);
 }
 
-export async function getApprovedUsers() {
+/**
+ * **Usuário ativo**: aprovado **e** habilitado. É a definição única de quem pode aparecer em
+ * qualquer seletor, filtro ou lista de destinatários do portal.
+ *
+ * ⚠️ Antes existia só o "aprovado" — e desabilitar alguém o tirava do login, mas **não** das
+ * telas: o desligado continuava aparecendo para ser escolhido como solicitante de chamado,
+ * responsável de projeto, menção no comentário e destinatário de alerta (set/2026). Habilitar/
+ * desabilitar é o gesto que o RH usa no desligamento, então ele tem de valer em toda parte.
+ *
+ * A tela de **Gerenciamento de Usuários** é a única exceção proposital: ela usa `getAllUsers`,
+ * porque é onde se vê e se reativa quem está desabilitado.
+ */
+export const USUARIO_ATIVO = eq(users.enabled, true);
+
+/**
+ * Colunas que um usuário expõe para OUTRO usuário. Lista explícita, e não `select()` + remoção do
+ * que é secreto: assim uma coluna sensível nova (um token, um hash) **não vaza por esquecimento** —
+ * ela simplesmente não entra. `server/db.test.ts` trava a lista contra nomes suspeitos.
+ *
+ * ⚠️ Corrige um vazamento real (set/2026): `users.list` devolvia `db.select()` cru, **sem**
+ * `sanitizeUser`, então qualquer usuário autenticado lia o `passwordHash` de todo mundo.
+ */
+export const COLUNAS_USUARIO_PUBLICO = {
+  id: users.id,
+  name: users.name,
+  email: users.email,
+  role: users.role,
+  departmentId: users.departmentId,
+  groupId: users.groupId,
+  avatarUrl: users.avatarUrl,
+} as const;
+
+/**
+ * Usuários que podem ser escolhidos em qualquer lugar do portal (seletores, filtros, menções,
+ * destinatários). Ponto ÚNICO: quem lista gente para escolher chama isto e ganha as duas garantias
+ * — só ativos, e nada de secreto no payload.
+ */
+export async function getUsuariosAtivos() {
   const db = await getDb();
   if (!db) return [];
 
-  return await db.select().from(users)
-    .where(eq(users.approvalStatus, 'approved'))
+  return await db
+    .select(COLUNAS_USUARIO_PUBLICO)
+    .from(users)
+    .where(USUARIO_ATIVO)
     .orderBy(users.name);
-}
-
-export async function getPendingUsers() {
-  const db = await getDb();
-  if (!db) return [];
-
-  return await db.select().from(users)
-    .where(eq(users.approvalStatus, 'pending'))
-    .orderBy(desc(users.createdAt));
-}
-
-export async function updateUserApprovalStatus(
-  id: number, 
-  status: 'approved' | 'rejected'
-): Promise<User | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  await db.update(users).set({ approvalStatus: status }).where(eq(users.id, id));
-  
-  const updated = await db.select().from(users).where(eq(users.id, id)).limit(1);
-  return updated.length > 0 ? updated[0] : null;
 }
 
 export async function updateUserRole(id: number, role: 'user' | 'admin'): Promise<User | null> {
@@ -403,6 +437,15 @@ export async function getAllTickets(filters?: {
   search?: string;
   creatorId?: number; // Filter by creator (fallback if no group)
   groupId?: number; // Filter by permission group - users in same group see each other's tickets
+  /**
+   * Filtros multi-seleção do painel (status, prioridade, setor, responsável, categoria).
+   * Traduzidos pelo MESMO builder que os Indicadores usam — ver `server/db/suporteFiltros.ts`.
+   * Os campos `status`/`priority`/`departmentId` acima são os antigos de valor único; seguem
+   * porque o job de auto-close os usa.
+   */
+  filtros?: FiltrosChamado;
+  /** Intervalo de ABERTURA do chamado (`createdAt`) — a coluna "Criado" da tabela. */
+  intervalo?: IntervaloData;
 }): Promise<Ticket[]> {
   const db = await getDb();
   if (!db) return [];
@@ -452,6 +495,10 @@ export async function getAllTickets(filters?: {
     );
   }
 
+  conditions.push(...condicoesFiltro(filters?.filtros));
+  const noIntervalo = condicaoIntervalo(filters?.intervalo);
+  if (noIntervalo) conditions.push(noIntervalo);
+
   if (conditions.length > 0) {
     query = query.where(and(...conditions)) as any;
   }
@@ -463,9 +510,34 @@ export async function updateTicket(id: number, data: Partial<InsertTicket>): Pro
   const db = await getDb();
   if (!db) return null;
 
+  const agora = Date.now();
+
+  /**
+   * Estampa os marcos de atendimento AQUI, no ponto único por onde passa toda alteração de
+   * chamado (rotina de update, kanban, avaliação do solicitante). Fazer isso no router deixaria
+   * de fora quem chama `updateTicket` direto — e um marco que falha às vezes é pior que não ter
+   * marco. A regra em si é pura e testada: `marcosDaTransicao`.
+   */
+  let marcos: Partial<InsertTicket> = {};
+  if (data.status !== undefined) {
+    const atual = await getTicketById(id);
+    if (atual && atual.status !== data.status) {
+      marcos = marcosDaTransicao(
+        {
+          status: atual.status,
+          firstResponseAt: atual.firstResponseAt ?? null,
+          resolvedAt: atual.resolvedAt ?? null,
+        },
+        data.status,
+        agora,
+      );
+    }
+  }
+
   await db.update(tickets).set({
     ...data,
-    updatedAt: Date.now(),
+    ...marcos,
+    updatedAt: agora,
   }).where(eq(tickets.id, id));
 
   return await getTicketById(id);
@@ -489,7 +561,7 @@ export async function getNextTicketNumber(): Promise<number> {
   if (!db) return 1;
 
   // Use MAX(id) instead of COUNT(*) to avoid duplicate ticketIds when tickets are deleted
-  const result = await db.select({ maxId: sql<number>`COALESCE(MAX(id), 0)` }).from(tickets);
+  const result = await db.select({ maxId: somaSql(sql`COALESCE(MAX(id), 0)`) }).from(tickets);
   return (result[0]?.maxId || 0) + 1;
 }
 
@@ -561,12 +633,41 @@ export async function getAttachmentsByTicketId(ticketId: number): Promise<Attach
   return await db.select().from(attachments).where(eq(attachments.ticketId, ticketId)).orderBy(desc(attachments.createdAt));
 }
 
+/**
+ * Um anexo pelo id — existe para a guarda de acesso descobrir a QUAL chamado ele pertence.
+ *
+ * O `ticketId` tem de sair do banco, nunca do corpo da requisição: quem chama escolheria um
+ * chamado que pode ver para apagar o anexo de um que não pode.
+ */
+export async function getAttachmentById(id: number): Promise<Attachment | null> {
+  const db = await getDb();
+  if (!db) return null;
+
+  const achados = await db.select().from(attachments).where(eq(attachments.id, id)).limit(1);
+  return achados.length > 0 ? achados[0] : null;
+}
+
 export async function deleteAttachment(id: number): Promise<boolean> {
   const db = await getDb();
   if (!db) return false;
 
   const result = await db.delete(attachments).where(eq(attachments.id, id));
   return result[0].affectedRows > 0;
+}
+
+/**
+ * Remove os anexos de UM comentário — usado quando o comentário é apagado.
+ *
+ * Sem isto, apagar um comentário deixaria as imagens dele órfãs: a linha continua na tabela com um
+ * `commentId` que não existe mais, some da tela (nenhum comentário a reivindica) e ainda assim
+ * aparece no backup e na contagem. Como o comentário é o dono, ele leva as imagens junto.
+ */
+export async function deleteAttachmentsByCommentId(commentId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+
+  const result = await db.delete(attachments).where(eq(attachments.commentId, commentId));
+  return result[0].affectedRows;
 }
 
 // ============ ANNOUNCEMENT QUERIES ============
@@ -582,12 +683,30 @@ export async function createAnnouncement(announcement: InsertAnnouncement): Prom
   return created.length > 0 ? created[0] : null;
 }
 
-export async function getActiveAnnouncements(): Promise<Announcement[]> {
+/**
+ * Comunicados no ar para UM usuário, cada um já sabendo se ele o abriu (`lido`).
+ *
+ * ⚠️ O `lido` vem no MESMO retorno, por `LEFT JOIN`, e não numa segunda consulta: com duas idas, a
+ * lista chegaria antes das leituras e todo aviso já lido piscaria por um instante a cada carga da
+ * home — justamente o efeito que o pulso existe para evitar.
+ */
+export async function getActiveAnnouncementsForUser(
+  userId: number,
+): Promise<(Announcement & { lido: boolean })[]> {
   const db = await getDb();
   if (!db) return [];
 
   const now = Date.now();
-  return await db.select().from(announcements)
+  const linhas = await db
+    .select({ comunicado: announcements, leituraId: announcementReads.id })
+    .from(announcements)
+    .leftJoin(
+      announcementReads,
+      and(
+        eq(announcementReads.announcementId, announcements.id),
+        eq(announcementReads.userId, userId),
+      ),
+    )
     .where(
       and(
         eq(announcements.isActive, 1),
@@ -598,6 +717,36 @@ export async function getActiveAnnouncements(): Promise<Announcement[]> {
       )
     )
     .orderBy(desc(announcements.createdAt));
+
+  return linhas.map((l) => ({ ...l.comunicado, lido: l.leituraId != null }));
+}
+
+/**
+ * Registra que o usuário abriu o comunicado. Idempotente pela UNIQUE — reabrir o mesmo aviso não
+ * cria linha nova nem reescreve a data da PRIMEIRA leitura, que é a informação que interessa.
+ */
+export async function markAnnouncementRead(
+  announcementId: number,
+  userId: number,
+): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+
+  await db
+    .insert(announcementReads)
+    .values({ announcementId, userId, readAt: Date.now() })
+    .onDuplicateKeyUpdate({ set: { announcementId } });
+}
+
+/** Leituras de um comunicado — chamado ao excluí-lo, para não deixar linha apontando para o nada. */
+export async function deleteAnnouncementReads(announcementId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+
+  const result = await db
+    .delete(announcementReads)
+    .where(eq(announcementReads.announcementId, announcementId));
+  return result[0].affectedRows;
 }
 
 export async function updateAnnouncement(id: number, data: Partial<InsertAnnouncement>): Promise<Announcement | null> {
@@ -749,7 +898,7 @@ export async function getNextProjectNumber(): Promise<number> {
   if (!db) return 1;
 
   const result = await db.select({ 
-    maxNum: sql<number>`COALESCE(MAX(CAST(SUBSTRING(projectId, 6) AS UNSIGNED)), 0)` 
+    maxNum: somaSql(sql`COALESCE(MAX(CAST(SUBSTRING(projectId, 6) AS UNSIGNED)), 0)`) 
   }).from(projects);
   return (result[0]?.maxNum || 0) + 1;
 }
@@ -942,10 +1091,9 @@ export async function getTodayProjectTasks() {
   if (!db) return [];
 
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayStart = today.getTime();
-    const todayEnd = todayStart + (24 * 60 * 60 * 1000);
+    /* Bordas do dia de SP (shared/datas.ts): com setHours, a VM em UTC virava o dia às 21h. */
+    const todayStart = inicioDoDia(Date.now());
+    const todayEnd = fimDoDia(Date.now()) + 1;
 
     // Get phases that should be worked on today (within date range or in progress)
     const phases = await db
@@ -1010,10 +1158,9 @@ export async function getTodayDailyTasks(): Promise<DailyTask[]> {
   if (!db) return [];
 
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayStart = today.getTime();
-    const todayEnd = todayStart + (24 * 60 * 60 * 1000);
+    /* Bordas do dia de SP (shared/datas.ts): com setHours, a VM em UTC virava o dia às 21h. */
+    const todayStart = inicioDoDia(Date.now());
+    const todayEnd = fimDoDia(Date.now()) + 1;
 
     return await db.select().from(dailyTasks)
       .where(
@@ -1079,6 +1226,71 @@ export async function getPermissionGroupById(id: number): Promise<PermissionGrou
   return result.length > 0 ? result[0] : null;
 }
 
+/**
+ * O grupo que usuários novos herdam, ou `null` se ninguém marcou um.
+ *
+ * `limit(1)` com ordem explícita para a resposta não depender da ordem que o MySQL resolver
+ * devolver — mas o caso de dois padrões não deve existir: quem marca um desmarca os outros
+ * (`tornarPadraoExclusivo`).
+ */
+export async function getGrupoPadrao(): Promise<PermissionGroup | null> {
+  const db = await getDb();
+  if (!db) return null;
+
+  const achados = await db
+    .select()
+    .from(permissionGroups)
+    .where(eq(permissionGroups.isDefault, true))
+    .orderBy(permissionGroups.id)
+    .limit(1);
+  return achados.length > 0 ? achados[0] : null;
+}
+
+/**
+ * Garante que só UM grupo carrega a marca de padrão: desmarca todos os outros.
+ *
+ * Atenção: "Padrão" responde a uma pergunta de resposta única — em que grupo cai quem acabou de se
+ * cadastrar. Com dois marcados a resposta passaria a depender da ordem das linhas, e a tela
+ * mostraria dois selos "Padrão" sem dizer qual vale. Desmarcar os outros no momento da marcação é
+ * o que mantém a promessa do selo verdadeira.
+ */
+async function tornarPadraoExclusivo(idQueFicaPadrao: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+
+  await db
+    .update(permissionGroups)
+    .set({ isDefault: false, updatedAt: Date.now() })
+    .where(and(eq(permissionGroups.isDefault, true), ne(permissionGroups.id, idQueFicaPadrao)));
+}
+
+/**
+ * Define o grupo padrão, ou tira o padrão de todos com `null`.
+ *
+ * Desmarca ANTES de marcar: na ordem inversa, uma falha no meio deixaria dois grupos padrão, que é
+ * o estado que a exclusividade existe para impedir. Falhando assim, o pior caso é ficar sem padrão
+ * nenhum — e sem padrão o portal volta ao comportamento antigo (conta nova entra sem acesso), que
+ * é seguro.
+ */
+export async function definirGrupoPadrao(id: number | null): Promise<PermissionGroup | null> {
+  const db = await getDb();
+  if (!db) return null;
+
+  await db
+    .update(permissionGroups)
+    .set({ isDefault: false, updatedAt: Date.now() })
+    .where(eq(permissionGroups.isDefault, true));
+
+  if (id === null) return null;
+
+  await db
+    .update(permissionGroups)
+    .set({ isDefault: true, updatedAt: Date.now() })
+    .where(eq(permissionGroups.id, id));
+
+  return await getPermissionGroupById(id);
+}
+
 export async function createPermissionGroup(group: {
   name: string;
   description?: string;
@@ -1098,8 +1310,9 @@ export async function createPermissionGroup(group: {
     updatedAt: now,
   });
 
-  const insertId = result[0].insertId;
-  return await getPermissionGroupById(Number(insertId));
+  const insertId = Number(result[0].insertId);
+  if (group.isDefault) await tornarPadraoExclusivo(insertId);
+  return await getPermissionGroupById(insertId);
 }
 
 export async function updatePermissionGroup(
@@ -1124,7 +1337,9 @@ export async function updatePermissionGroup(
   }
 
   await db.update(permissionGroups).set(updateData).where(eq(permissionGroups.id, id));
-  
+
+  if (data.isDefault) await tornarPadraoExclusivo(id);
+
   return await getPermissionGroupById(id);
 }
 
@@ -1151,89 +1366,31 @@ export async function getUsersByGroup(groupId: number): Promise<User[]> {
   }
 }
 
+/**
+ * Põe (ou tira) o usuário de um grupo.
+ *
+ * Atenção: grava SÓ o vínculo. A versão anterior copiava as permissões do grupo por cima da coluna
+ * do usuário, e com o grupo virando **referência viva** (ver `shared/permissoesEfetivas.ts`) essa
+ * cópia passou a ser o problema em vez da solução: ela congelaria o grupo no momento da
+ * atribuição, e tirar um módulo do grupo depois não tiraria de ninguém — o admin revogaria o
+ * acesso e ele continuaria valendo, sem nada na tela dizer isso.
+ *
+ * `sys_usuarios.permissions` guarda agora só o que foi concedido **individualmente**, além do
+ * grupo. Sair do grupo, por isso, não apaga esses extras: eles nunca foram do grupo.
+ */
 export async function assignGroupToUser(userId: number, groupId: number | null): Promise<User | null> {
   const db = await getDb();
   if (!db) return null;
 
-  // If groupId is provided, copy group permissions to user
   if (groupId !== null) {
-    const group = await getPermissionGroupById(groupId);
-    if (!group) return null;
-
-    await db.update(users).set({
-      groupId,
-      permissions: group.permissions as any,
-    }).where(eq(users.id, userId));
-  } else {
-    // Remove group assignment
-    await db.update(users).set({ groupId: null }).where(eq(users.id, userId));
+    const grupo = await getPermissionGroupById(groupId);
+    if (!grupo) return null;
   }
+
+  await db.update(users).set({ groupId }).where(eq(users.id, userId));
 
   const user = await getUserById(userId);
   return user || null;
-}
-
-/**
- * Sincroniza permissões de um usuário com seu grupo
- * Copia as permissões do grupo para o usuário
- */
-export async function syncUserPermissionsFromGroup(userId: number): Promise<User | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  try {
-    const user = await getUserById(userId);
-    if (!user || !user.groupId) {
-      return user || null;
-    }
-
-    const group = await getPermissionGroupById(user.groupId);
-    if (!group) {
-      return user; // Grupo não existe, nada a sincronizar
-    }
-
-    // Sincroniza permissões do grupo para o usuário
-    await db.update(users).set({
-      permissions: group.permissions as any,
-      updatedAt: new Date(),
-    }).where(eq(users.id, userId));
-
-    const syncedUser = await getUserById(userId);
-    return syncedUser || null;
-  } catch (error) {
-    console.error(`[Database] Failed to sync user ${userId} permissions from group:`, error);
-    return null;
-  }
-}
-
-/**
- * Sincroniza todos os usuários de um grupo com as permissões do grupo
- * Chamado quando um grupo é editado para atualizar todos os seus usuários
- */
-export async function syncAllUsersInGroup(groupId: number): Promise<number> {
-  const db = await getDb();
-  if (!db) return 0;
-
-  try {
-    const group = await getPermissionGroupById(groupId);
-    if (!group) {
-      console.warn(`[Database] Group ${groupId} not found for sync`);
-      return 0;
-    }
-
-    // Atualiza todos os usuários do grupo com as novas permissões
-    const result = await db.update(users).set({
-      permissions: group.permissions as any,
-      updatedAt: new Date(),
-    }).where(eq(users.groupId, groupId));
-
-    const affectedRows = result[0].affectedRows || 0;
-    console.log(`[Database] Synced ${affectedRows} users in group ${groupId}`);
-    return affectedRows;
-  } catch (error) {
-    console.error(`[Database] Failed to sync users in group ${groupId}:`, error);
-    return 0;
-  }
 }
 
 // ============ DEPARTMENT QUERIES ============
@@ -1315,270 +1472,15 @@ export async function assignDepartmentToUser(userId: number, departmentId: numbe
   }
 }
 
-// ============ SUPPLIERS ============
-
-export async function getAllSuppliers(): Promise<Supplier[]> {
-  const db = await getDb();
-  if (!db) return [];
-
-  return await db.select().from(suppliers).orderBy(desc(suppliers.createdAt));
-}
-
-export async function getSupplierById(id: number): Promise<Supplier | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.select().from(suppliers).where(eq(suppliers.id, id)).limit(1);
-  return result.length > 0 ? result[0] : null;
-}
-
-export async function createSupplier(supplier: InsertSupplier): Promise<Supplier | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.insert(suppliers).values(supplier);
-  const insertId = result[0].insertId;
-  
-  return await getSupplierById(insertId);
-}
-
-export async function updateSupplier(id: number, updates: Partial<InsertSupplier>): Promise<Supplier | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  await db.update(suppliers).set({ ...updates, updatedAt: Date.now() }).where(eq(suppliers.id, id));
-  return await getSupplierById(id);
-}
-
-export async function deleteSupplier(id: number): Promise<boolean> {
-  const db = await getDb();
-  if (!db) return false;
-
-  const result = await db.delete(suppliers).where(eq(suppliers.id, id));
-  return result[0].affectedRows > 0;
-}
-
 // ============ PRODUCTS ============
-
-export async function getAllProducts(): Promise<Product[]> {
-  const db = await getDb();
-  if (!db) return [];
-
-  return await db.select().from(products).orderBy(products.name);
-}
-
-export async function getProductById(id: number): Promise<Product | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.select().from(products).where(eq(products.id, id)).limit(1);
-  return result.length > 0 ? result[0] : null;
-}
-
-export async function createProduct(product: InsertProduct): Promise<Product | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.insert(products).values(product);
-  const insertId = result[0].insertId;
-  
-  return await getProductById(insertId);
-}
-
-export async function updateProduct(id: number, updates: Partial<InsertProduct>): Promise<Product | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  await db.update(products).set({ ...updates, updatedAt: Date.now() }).where(eq(products.id, id));
-  return await getProductById(id);
-}
-
-export async function deleteProduct(id: number): Promise<boolean> {
-  const db = await getDb();
-  if (!db) return false;
-
-  const result = await db.delete(products).where(eq(products.id, id));
-  return result[0].affectedRows > 0;
-}
-
-// ============ QUOTATIONS ============
-
-export async function getAllQuotations(): Promise<Quotation[]> {
-  const db = await getDb();
-  if (!db) return [];
-
-  return await db.select().from(quotations).orderBy(desc(quotations.createdAt));
-}
-
-export async function getQuotationById(id: number): Promise<Quotation | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.select().from(quotations).where(eq(quotations.id, id)).limit(1);
-  return result.length > 0 ? result[0] : null;
-}
-
-export async function createQuotation(quotation: InsertQuotation): Promise<Quotation | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.insert(quotations).values(quotation);
-  const insertId = result[0].insertId;
-  
-  return await getQuotationById(insertId);
-}
-
-export async function updateQuotation(id: number, updates: Partial<InsertQuotation>): Promise<Quotation | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  await db.update(quotations).set({ ...updates, updatedAt: Date.now() }).where(eq(quotations.id, id));
-  return await getQuotationById(id);
-}
 
 // ============ PURCHASE ORDERS ============
 
-export async function getAllPurchaseOrders(): Promise<PurchaseOrder[]> {
-  const db = await getDb();
-  if (!db) return [];
-
-  return await db.select().from(purchaseOrders).orderBy(desc(purchaseOrders.createdAt));
-}
-
-export async function getPurchaseOrderById(id: number): Promise<PurchaseOrder | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.select().from(purchaseOrders).where(eq(purchaseOrders.id, id)).limit(1);
-  return result.length > 0 ? result[0] : null;
-}
-
-export async function createPurchaseOrder(order: InsertPurchaseOrder): Promise<PurchaseOrder | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.insert(purchaseOrders).values(order);
-  const insertId = result[0].insertId;
-  
-  return await getPurchaseOrderById(insertId);
-}
-
-export async function updatePurchaseOrder(id: number, updates: Partial<InsertPurchaseOrder>): Promise<PurchaseOrder | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  await db.update(purchaseOrders).set({ ...updates, updatedAt: Date.now() }).where(eq(purchaseOrders.id, id));
-  return await getPurchaseOrderById(id);
-}
-
-// ============ PURCHASE ORDER ITEMS ============
-
-export async function getPurchaseOrderItems(purchaseOrderId: number): Promise<PurchaseOrderItem[]> {
-  const db = await getDb();
-  if (!db) return [];
-
-  return await db.select().from(purchaseOrderItems).where(eq(purchaseOrderItems.purchaseOrderId, purchaseOrderId));
-}
-
-export async function createPurchaseOrderItem(item: InsertPurchaseOrderItem): Promise<PurchaseOrderItem | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  const result = await db.insert(purchaseOrderItems).values(item);
-  const insertId = result[0].insertId;
-  
-  const created = await db.select().from(purchaseOrderItems).where(eq(purchaseOrderItems.id, insertId)).limit(1);
-  return created.length > 0 ? created[0] : null;
-}
-
-export async function updatePurchaseOrderItem(id: number, updates: Partial<InsertPurchaseOrderItem>): Promise<boolean> {
-  const db = await getDb();
-  if (!db) return false;
-
-  const result = await db.update(purchaseOrderItems).set(updates).where(eq(purchaseOrderItems.id, id));
-  return result[0].affectedRows > 0;
-}
-
-export async function deletePurchaseOrderItem(id: number): Promise<boolean> {
-  const db = await getDb();
-  if (!db) return false;
-
-  const result = await db.delete(purchaseOrderItems).where(eq(purchaseOrderItems.id, id));
-  return result[0].affectedRows > 0;
-}
-
 // ==================== Purchasing Tasks Functions ====================
-
-export async function getAllPurchasingTasks() {
-  const db = await getDb();
-  return db!.select().from(purchasingTasks).orderBy(purchasingTasks.position);
-}
-
-export async function getPurchasingTaskById(id: number) {
-  const db = await getDb();
-  const result = await db!.select().from(purchasingTasks).where(eq(purchasingTasks.id, id));
-  return result[0] || null;
-}
-
-export async function createPurchasingTask(data: InsertPurchasingTask) {
-  const db = await getDb();
-  const result = await db!.insert(purchasingTasks).values(data) as any;
-  return result.insertId;
-}
-
-export async function updatePurchasingTask(id: number, data: Partial<InsertPurchasingTask>) {
-  const db = await getDb();
-  await db!.update(purchasingTasks).set(data).where(eq(purchasingTasks.id, id));
-}
-
-export async function deletePurchasingTask(id: number) {
-  const db = await getDb();
-  await db!.delete(purchasingTasks).where(eq(purchasingTasks.id, id));
-}
-
-export async function getPurchasingTasksByStatus(status: string) {
-  const db = await getDb();
-  return db!.select().from(purchasingTasks).where(eq(purchasingTasks.status, status)).orderBy(purchasingTasks.position);
-}
 
 // ============================================
 // Kanban Column Settings
 // ============================================
-
-export async function getKanbanColumnSettings(userId: number, module: string) {
-  const db = await getDb();
-  return db!.select().from(kanbanColumnSettings)
-    .where(and(
-      eq(kanbanColumnSettings.userId, userId),
-      eq(kanbanColumnSettings.module, module)
-    ));
-}
-
-export async function upsertKanbanColumnSetting(data: InsertKanbanColumnSetting) {
-  const db = await getDb();
-  
-  // Check if setting exists
-  const existing = await db!.select().from(kanbanColumnSettings)
-    .where(and(
-      eq(kanbanColumnSettings.userId, data.userId),
-      eq(kanbanColumnSettings.module, data.module),
-      eq(kanbanColumnSettings.columnKey, data.columnKey)
-    ));
-  
-  if (existing.length > 0) {
-    // Update existing
-    await db!.update(kanbanColumnSettings)
-      .set({ customName: data.customName, updatedAt: new Date() })
-      .where(and(
-        eq(kanbanColumnSettings.userId, data.userId),
-        eq(kanbanColumnSettings.module, data.module),
-        eq(kanbanColumnSettings.columnKey, data.columnKey)
-      ));
-  } else {
-    // Insert new
-    await db!.insert(kanbanColumnSettings).values(data);
-  }
-}
 
 // ============ NOTIFICATION QUERIES ============
 
@@ -1649,7 +1551,7 @@ export async function getUnreadNotificationCount(userId: number): Promise<number
   if (!db) return 0;
 
   try {
-    const result = await db.select({ count: sql<number>`count(*)` })
+    const result = await db.select({ count: somaSql(sql`count(*)`) })
       .from(notifications)
       .where(and(
         eq(notifications.userId, userId),
@@ -1731,74 +1633,6 @@ export async function deleteAllNotifications(userId: number): Promise<boolean> {
   }
 }
 
-// ============ STOCK ALERT NOTIFICATIONS ============
-
-export async function checkAndCreateStockAlerts(): Promise<void> {
-  const db = await getDb();
-  if (!db) return;
-
-  try {
-    // Get all products with low or critical stock
-    const lowStockProducts = await db.select().from(products)
-      .where(
-        and(
-          eq(products.status, 'Ativo'),
-          sql`${products.currentStock} <= ${products.minStock}`
-        )
-      );
-
-    // Get all admin users to notify
-    const adminUsers = await db.select().from(users)
-      .where(
-        and(
-          eq(users.role, 'admin'),
-          eq(users.approvalStatus, 'approved')
-        )
-      );
-
-    for (const product of lowStockProducts) {
-      const isCritical = product.currentStock === 0;
-      const notificationType = isCritical ? 'stock_critical' : 'stock_low';
-      const title = isCritical 
-        ? `⚠️ Estoque Crítico: ${product.name}`
-        : `📦 Estoque Baixo: ${product.name}`;
-      const message = isCritical
-        ? `O produto "${product.name}" (${product.code}) está com estoque zerado. Ação imediata necessária.`
-        : `O produto "${product.name}" (${product.code}) está com estoque baixo (${product.currentStock}/${product.minStock}).`;
-
-      // Create notification for each admin
-      for (const admin of adminUsers) {
-        // Check if similar notification already exists (avoid duplicates)
-        const existing = await db.select().from(notifications)
-          .where(
-            and(
-              eq(notifications.userId, admin.id),
-              eq(notifications.type, notificationType),
-              eq(notifications.referenceId, product.id),
-              eq(notifications.isRead, false)
-            )
-          )
-          .limit(1);
-
-        if (existing.length === 0) {
-          await createNotification({
-            userId: admin.id,
-            type: notificationType,
-            title,
-            message,
-            referenceId: product.id,
-            referenceType: 'product',
-            actionUrl: '/compras/produtos',
-          });
-        }
-      }
-    }
-  } catch (error) {
-    console.error("[Database] Failed to check stock alerts:", error);
-  }
-}
-
-
 // ============ CHAT SYSTEM ============
 
 // Import chat tables from schema
@@ -1818,78 +1652,6 @@ type InsertUserOnlineStatus = any;
 
 // ============ CONVERSATION QUERIES ============
 
-export async function createConversation(data: {
-  ticketId?: number;
-  title?: string;
-  type: 'ticket_chat' | 'direct_message' | 'support_request';
-  createdById: number;
-  createdByName: string;
-  participantIds: { id: number; name: string; role: 'user' | 'operator' | 'admin' }[];
-}): Promise<ChatConversation | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  try {
-    const now = Date.now();
-    
-    // Create the conversation
-    const result = await db.insert(chatConversations).values({
-      ticketId: data.ticketId,
-      title: data.title,
-      type: data.type,
-      status: 'active',
-      createdById: data.createdById,
-      createdByName: data.createdByName,
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    const conversationId = result[0].insertId;
-
-    // Add creator as participant
-    await db.insert(chatParticipants).values({
-      conversationId,
-      userId: data.createdById,
-      userName: data.createdByName,
-      role: data.participantIds.find(p => p.id === data.createdById)?.role || 'user',
-      joinedAt: now,
-    });
-
-    // Add other participants
-    for (const participant of data.participantIds) {
-      if (participant.id !== data.createdById) {
-        await db.insert(chatParticipants).values({
-          conversationId,
-          userId: participant.id,
-          userName: participant.name,
-          role: participant.role,
-          joinedAt: now,
-        });
-      }
-    }
-
-    // Create system message
-    await db.insert(chatMessages).values({
-      conversationId,
-      senderId: data.createdById,
-      senderName: 'Sistema',
-      senderRole: 'system',
-      content: `Conversa iniciada por ${data.createdByName}`,
-      messageType: 'system',
-      createdAt: now,
-    });
-
-    const created = await db.select().from(chatConversations)
-      .where(eq(chatConversations.id, conversationId))
-      .limit(1);
-    
-    return created.length > 0 ? created[0] : null;
-  } catch (error) {
-    console.error("[Database] Failed to create conversation:", error);
-    return null;
-  }
-}
-
 export async function getConversationById(id: number): Promise<ChatConversation | null> {
   const db = await getDb();
   if (!db) return null;
@@ -1906,121 +1668,53 @@ export async function getConversationById(id: number): Promise<ChatConversation 
   }
 }
 
-export async function getConversationByTicketId(ticketId: number): Promise<ChatConversation | null> {
-  const db = await getDb();
-  if (!db) return null;
-
-  try {
-    const result = await db.select().from(chatConversations)
-      .where(eq(chatConversations.ticketId, ticketId))
-      .limit(1);
-    
-    return result.length > 0 ? result[0] : null;
-  } catch (error) {
-    console.error("[Database] Failed to get conversation by ticket:", error);
-    return null;
-  }
-}
-
-export async function getUserConversations(userId: number): Promise<any[]> {
-  const db = await getDb();
-  if (!db) return [];
-
-  try {
-    // Get all conversation IDs where user is a participant
-    const participations = await db.select()
-      .from(chatParticipants)
-      .where(
-        and(
-          eq(chatParticipants.userId, userId),
-          isNull(chatParticipants.leftAt)
-        )
-      );
-
-    if (participations.length === 0) return [];
-
-    const conversationIds = participations.map(p => p.conversationId);
-
-    // Get conversations with last message and unread count
-    const conversations = await db.select()
-      .from(chatConversations)
-      .where(inArray(chatConversations.id, conversationIds))
-      .orderBy(desc(chatConversations.lastMessageAt));
-
-    // Enrich with participant info and unread count
-    const enrichedConversations = await Promise.all(
-      conversations.map(async (conv) => {
-        const participants = await db.select()
-          .from(chatParticipants)
-          .where(
-            and(
-              eq(chatParticipants.conversationId, conv.id),
-              isNull(chatParticipants.leftAt)
-            )
-          );
-
-        const userParticipation = participations.find(p => p.conversationId === conv.id);
-        const lastReadAt = userParticipation?.lastReadAt || 0;
-
-        // Count unread messages
-        const unreadResult = await db.select({ count: sql<number>`COUNT(*)` })
-          .from(chatMessages)
-          .where(
-            and(
-              eq(chatMessages.conversationId, conv.id),
-              gt(chatMessages.createdAt, lastReadAt),
-              ne(chatMessages.senderId, userId),
-              eq(chatMessages.isDeleted, false)
-            )
-          );
-
-        const unreadCount = unreadResult[0]?.count || 0;
-
-        // Get last message
-        const lastMessage = await db.select()
-          .from(chatMessages)
-          .where(
-            and(
-              eq(chatMessages.conversationId, conv.id),
-              eq(chatMessages.isDeleted, false)
-            )
-          )
-          .orderBy(desc(chatMessages.createdAt))
-          .limit(1);
-
-        return {
-          ...conv,
-          participants,
-          unreadCount,
-          lastMessage: lastMessage[0] || null,
-        };
-      })
-    );
-
-    return enrichedConversations;
-  } catch (error) {
-    console.error("[Database] Failed to get user conversations:", error);
-    return [];
-  }
-}
-
-export async function updateConversationStatus(
-  id: number,
-  status: 'active' | 'waiting' | 'resolved' | 'closed'
+/**
+ * O usuário participa desta conversa?
+ *
+ * É a base da autorização do chat. Até set/2026 **nenhum** endpoint de `chat` verificava isso: a
+ * consulta de mensagens filtrava só por `conversationId`, então qualquer pessoa autenticada lia — e
+ * escrevia — em qualquer atendimento trocando um número na chamada. Como o chat carrega print de
+ * tela e texto solto, isso expunha o que as pessoas escrevem achando que é conversa privada.
+ *
+ * ⚠️ `leftAt` nulo é exigido: quem saiu (ou foi removido) da conversa deixa de alcançá-la.
+ */
+export async function ehParticipanteDaConversa(
+  conversationId: number,
+  userId: number,
 ): Promise<boolean> {
   const db = await getDb();
   if (!db) return false;
 
-  try {
-    await db.update(chatConversations)
-      .set({ status, updatedAt: Date.now() })
-      .where(eq(chatConversations.id, id));
-    
-    return true;
-  } catch (error) {
-    console.error("[Database] Failed to update conversation status:", error);
-    return false;
-  }
+  const linhas = await db
+    .select({ id: chatParticipants.id })
+    .from(chatParticipants)
+    .where(
+      and(
+        eq(chatParticipants.conversationId, conversationId),
+        eq(chatParticipants.userId, userId),
+        isNull(chatParticipants.leftAt),
+      ),
+    )
+    .limit(1);
+  return linhas.length > 0;
+}
+
+/**
+ * Marca/desmarca a conversa como salva. As DUAS colunas mudam juntas — o estado vem pronto de
+ * `alternarFixada` (shared), que é quem garante que marcar limpa a desmarcação anterior.
+ */
+export async function definirConversaFixada(
+  id: number,
+  estado: { fixada: boolean; desmarcadaEm: number | null },
+): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+
+  const r = await db
+    .update(chatConversations)
+    .set({ ...estado, updatedAt: Date.now() })
+    .where(eq(chatConversations.id, id));
+  return r[0].affectedRows > 0;
 }
 
 // ============ MESSAGE QUERIES ============
@@ -2167,11 +1861,16 @@ export async function deleteMessage(
       .where(
         and(
           eq(chatMessages.id, messageId),
+          /* Só o AUTOR apaga a própria mensagem — a condição está no `WHERE` de propósito: é a
+             mesma operação que autoriza e que grava, então não há janela entre conferir e agir. */
           eq(chatMessages.senderId, userId)
         )
       );
-    
-    return true;
+
+    /* ⚠️ O retorno tem de refletir o que aconteceu. Antes era `return true` fixo, ignorando o
+       resultado: apagar mensagem de outro (ou um id inexistente) afetava 0 linhas e a API
+       respondia "apagada" — a tela confirmaria uma exclusão que o banco recusou. */
+    return result[0].affectedRows > 0;
   } catch (error) {
     console.error("[Database] Failed to delete message:", error);
     return false;
@@ -2333,86 +2032,6 @@ export async function getAllOnlineUsers(): Promise<UserOnlineStatus[]> {
 
 // ============ PARTICIPANT QUERIES ============
 
-export async function addParticipantToConversation(data: {
-  conversationId: number;
-  userId: number;
-  userName: string;
-  role: 'user' | 'operator' | 'admin';
-}): Promise<boolean> {
-  const db = await getDb();
-  if (!db) return false;
-
-  try {
-    // Check if already a participant
-    const existing = await db.select().from(chatParticipants)
-      .where(
-        and(
-          eq(chatParticipants.conversationId, data.conversationId),
-          eq(chatParticipants.userId, data.userId)
-        )
-      )
-      .limit(1);
-
-    if (existing.length > 0) {
-      // Rejoin if previously left
-      if (existing[0].leftAt) {
-        await db.update(chatParticipants)
-          .set({ leftAt: null, joinedAt: Date.now() })
-          .where(eq(chatParticipants.id, existing[0].id));
-      }
-      return true;
-    }
-
-    await db.insert(chatParticipants).values({
-      conversationId: data.conversationId,
-      userId: data.userId,
-      userName: data.userName,
-      role: data.role,
-      joinedAt: Date.now(),
-    });
-
-    // Add system message
-    await db.insert(chatMessages).values({
-      conversationId: data.conversationId,
-      senderId: data.userId,
-      senderName: 'Sistema',
-      senderRole: 'system',
-      content: `${data.userName} entrou na conversa`,
-      messageType: 'system',
-      createdAt: Date.now(),
-    });
-    
-    return true;
-  } catch (error) {
-    console.error("[Database] Failed to add participant:", error);
-    return false;
-  }
-}
-
-export async function removeParticipantFromConversation(
-  conversationId: number,
-  userId: number
-): Promise<boolean> {
-  const db = await getDb();
-  if (!db) return false;
-
-  try {
-    await db.update(chatParticipants)
-      .set({ leftAt: Date.now() })
-      .where(
-        and(
-          eq(chatParticipants.conversationId, conversationId),
-          eq(chatParticipants.userId, userId)
-        )
-      );
-    
-    return true;
-  } catch (error) {
-    console.error("[Database] Failed to remove participant:", error);
-    return false;
-  }
-}
-
 export async function getConversationParticipants(conversationId: number): Promise<ChatParticipant[]> {
   const db = await getDb();
   if (!db) return [];
@@ -2434,7 +2053,6 @@ export async function getConversationParticipants(conversationId: number): Promi
   }
 }
 
-
 // ============ CHAT QUEUE FUNCTIONS ============
 
 const chatQueue = (schema as any).chatQueue;
@@ -2450,7 +2068,6 @@ export async function addToQueue(data: {
   userName: string;
   ticketId?: number;
   initialMessage?: string;
-  priority?: 'normal' | 'high' | 'urgent';
 }): Promise<ChatQueue | null> {
   const db = await getDb();
   if (!db) return null;
@@ -2461,7 +2078,7 @@ export async function addToQueue(data: {
       .where(
         and(
           eq(chatQueue.userId, data.userId),
-          inArray(chatQueue.status, ['waiting', 'assigned'])
+          inArray(chatQueue.status, [...STATUS_VIVOS])
         )
       )
       .limit(1);
@@ -2471,7 +2088,7 @@ export async function addToQueue(data: {
     }
 
     // Get next position
-    const lastInQueue = await db.select({ maxPos: sql<number>`MAX(position)` })
+    const lastInQueue = await db.select({ maxPos: numeroSql(sql`MAX(position)`) })
       .from(chatQueue)
       .where(eq(chatQueue.status, 'waiting'));
     
@@ -2484,7 +2101,6 @@ export async function addToQueue(data: {
       position: nextPosition,
       status: 'waiting',
       initialMessage: data.initialMessage,
-      priority: data.priority || 'normal',
       enteredAt: Date.now(),
     });
 
@@ -2501,7 +2117,13 @@ export async function addToQueue(data: {
 }
 
 /**
- * Get current queue status for a user
+ * Situação atual do pedido de atendimento de um usuário.
+ *
+ * ⚠️ A lista de status vem de **`STATUS_ACOMPANHADOS`** (shared), e inclui `completed` de propósito:
+ * este endpoint é o único canal por onde a tela de quem pediu descobre que o atendimento acabou.
+ * A lista escrita à mão aqui não tinha `completed`, então ao encerrar a consulta passava a devolver
+ * `null` — a janela ficava eternamente "conectada" e a modal de avaliação nunca abria. Ver o
+ * cabeçalho de `shared/chatFila.ts`; há teste travando a relação entre as duas listas.
  */
 export async function getUserQueueStatus(userId: number): Promise<ChatQueue | null> {
   const db = await getDb();
@@ -2512,9 +2134,10 @@ export async function getUserQueueStatus(userId: number): Promise<ChatQueue | nu
       .where(
         and(
           eq(chatQueue.userId, userId),
-          inArray(chatQueue.status, ['waiting', 'assigned', 'in_progress'])
+          inArray(chatQueue.status, [...STATUS_ACOMPANHADOS])
         )
       )
+      /* Mais recente primeiro: um `completed` antigo nunca esconde o pedido de agora. */
       .orderBy(desc(chatQueue.enteredAt))
       .limit(1);
 
@@ -2533,12 +2156,19 @@ export async function getWaitingQueue(): Promise<ChatQueue[]> {
   if (!db) return [];
 
   try {
+    /**
+     * **Ordem de chegada, e só.** A fila tinha um campo de prioridade (normal/alta/urgente) que
+     * nunca foi usado: o cliente mandava sempre `normal`, e a ordenação `desc(priority)` sobre
+     * TEXTO colocava "alta" **atrás** de "normal" (alfabeticamente `high < normal < urgent`) — um
+     * bug latente esperando a primeira vez que alguém marcasse prioridade.
+     *
+     * Removido por decisão do negócio (set/2026): quem prioriza é o atendente, olhando a fila. A
+     * coluna física continua em `chat_fila` com o default, porque `DROP COLUMN` é irreversível e
+     * não paga o risco — mas nada no código a escreve ou lê.
+     */
     const queue = await db.select().from(chatQueue)
       .where(eq(chatQueue.status, 'waiting'))
-      .orderBy(
-        desc(chatQueue.priority), // urgent first
-        asc(chatQueue.position)   // then by position
-      );
+      .orderBy(asc(chatQueue.position));
 
     return queue;
   } catch (error) {
@@ -2569,7 +2199,7 @@ export async function getQueuePosition(userId: number): Promise<{ position: numb
     const userPosition = userQueue[0].position;
 
     // Count how many are ahead
-    const ahead = await db.select({ count: sql<number>`COUNT(*)` })
+    const ahead = await db.select({ count: somaSql(sql`COUNT(*)`) })
       .from(chatQueue)
       .where(
         and(
@@ -2578,7 +2208,7 @@ export async function getQueuePosition(userId: number): Promise<{ position: numb
         )
       );
 
-    const total = await db.select({ count: sql<number>`COUNT(*)` })
+    const total = await db.select({ count: somaSql(sql`COUNT(*)`) })
       .from(chatQueue)
       .where(eq(chatQueue.status, 'waiting'));
 
@@ -2593,7 +2223,18 @@ export async function getQueuePosition(userId: number): Promise<{ position: numb
 }
 
 /**
- * Accept a chat from queue (operator action)
+ * Aceitar um atendimento da fila (ação do operador).
+ *
+ * ⚠️ **A entrada é REIVINDICADA antes de qualquer coisa ser criada.** Antes, a função lia o status,
+ * conferia `=== 'waiting'` em JavaScript e só depois gravava: dois operadores clicando no mesmo
+ * item — o que a fila compartilhada torna provável, não hipotético — passavam os dois pela
+ * conferência e **criavam duas conversas** para o mesmo pedido, cada um falando numa, com a fila
+ * apontando para a última.
+ *
+ * A reivindicação é um `UPDATE ... WHERE status = 'waiting'`, que o MySQL resolve atomicamente:
+ * quem chega depois afeta **0 linhas** e recebe `null` (o router transforma em erro na tela). O
+ * estado intermediário é `assigned` — que já existia no enum e continua sendo "vivo" para
+ * `getMyStatus`, então quem espera não vê a tela piscar enquanto a conversa é montada.
  */
 export async function acceptChatFromQueue(
   queueId: number,
@@ -2603,18 +2244,22 @@ export async function acceptChatFromQueue(
   const db = await getDb();
   if (!db) return null;
 
+  const now = Date.now();
+
+  /* Reivindica: só UM operador sai daqui com linha afetada. */
+  const reivindicacao = await db
+    .update(chatQueue)
+    .set({ status: 'assigned', assignedOperatorId: operatorId, assignedOperatorName: operatorName })
+    .where(and(eq(chatQueue.id, queueId), eq(chatQueue.status, 'waiting')));
+  if (reivindicacao[0].affectedRows === 0) return null;
+
   try {
-    // Get queue entry
     const queueEntry = await db.select().from(chatQueue)
       .where(eq(chatQueue.id, queueId))
       .limit(1);
-
-    if (queueEntry.length === 0 || queueEntry[0].status !== 'waiting') {
-      return null;
-    }
+    if (queueEntry.length === 0) return null;
 
     const entry = queueEntry[0];
-    const now = Date.now();
 
     // Create conversation
     const convResult = await db.insert(chatConversations).values({
@@ -2648,6 +2293,31 @@ export async function acceptChatFromQueue(
         joinedAt: now,
       },
     ]);
+
+    /**
+     * A descrição que o solicitante escreveu ao entrar na fila vira a **primeira mensagem** da
+     * conversa.
+     *
+     * Antes ela só existia em `chat_fila.initialMessage` e como título: o operador lia na fila e,
+     * ao aceitar, a conversa abria com um "Fulano aceitou o atendimento" e mais nada. Quem pediu
+     * achava que já tinha explicado; quem atendia precisava perguntar de novo o que acabara de ler.
+     *
+     * ⚠️ Vai com o horário em que foi ESCRITA (`enteredAt`), não com o de agora: é quando a pessoa
+     * falou, e isso também garante que ela fique **antes** da mensagem de sistema — com os dois no
+     * mesmo milissegundo, a ordenação por `createdAt` ficaria a cargo do acaso.
+     */
+    const descricao = entry.initialMessage?.trim();
+    if (descricao) {
+      await db.insert(chatMessages).values({
+        conversationId,
+        senderId: entry.userId,
+        senderName: entry.userName,
+        senderRole: 'user',
+        content: descricao,
+        messageType: 'text',
+        createdAt: entry.enteredAt,
+      });
+    }
 
     // Add system message
     await db.insert(chatMessages).values({
@@ -2695,6 +2365,14 @@ export async function acceptChatFromQueue(
     };
   } catch (error) {
     console.error("[Database] Failed to accept chat from queue:", error);
+    /* Devolve a entrada à fila. Sem isto, uma falha depois da reivindicação deixaria o pedido
+       preso em `assigned` para sempre: some da fila de espera (que só lista `waiting`) e nunca
+       vira conversa — quem pediu ficaria esperando um atendimento que não existe mais. */
+    await db
+      .update(chatQueue)
+      .set({ status: 'waiting', assignedOperatorId: null, assignedOperatorName: null })
+      .where(and(eq(chatQueue.id, queueId), eq(chatQueue.status, 'assigned')))
+      .catch((e) => console.error("[Database] Failed to release queue entry:", e));
     return null;
   }
 }
@@ -2702,6 +2380,22 @@ export async function acceptChatFromQueue(
 /**
  * Complete/close a chat from queue
  */
+/**
+ * De quem é este atendimento na fila. Serve à autorização de **finalizar**: além de quem atende,
+ * quem PEDIU o atendimento pode encerrá-lo — e o servidor precisa saber se o pedido é dele.
+ */
+export async function getQueueEntryUserId(queueId: number): Promise<number | null> {
+  const db = await getDb();
+  if (!db) return null;
+
+  const linhas = await db
+    .select({ userId: chatQueue.userId })
+    .from(chatQueue)
+    .where(eq(chatQueue.id, queueId))
+    .limit(1);
+  return linhas.length > 0 ? Number(linhas[0].userId) : null;
+}
+
 export async function completeChatFromQueue(queueId: number): Promise<boolean> {
   const db = await getDb();
   if (!db) return false;
@@ -2834,20 +2528,91 @@ export async function updateOperatorAvailability(data: {
 }
 
 /**
- * Get all operators with their availability status
+ * O operador como as telas do chat o veem: o registro da tabela com o **status efetivo** no lugar
+ * do declarado.
+ *
+ * Escrito campo a campo, e não derivado de `OperatorAvailability`: o `$inferSelect` do Drizzle é um
+ * tipo adiado, e um `Omit<…, "status">` sobre ele chega vazio do outro lado — o consumidor recebia
+ * um objeto "sem propriedade nenhuma" e o `status` como `any`. Explícito, a tela e o servidor sabem
+ * exatamente o que trafega, e os quatro estados viram união literal (o TS cobra o caso novo se um
+ * dia houver um quinto).
  */
-export async function getAllOperatorsAvailability(): Promise<OperatorAvailability[]> {
+export interface OperadorDoPainel {
+  id: number;
+  operatorId: number;
+  operatorName: string;
+  isAvailableForChat: boolean;
+  /** **Efetivo** — o declarado já corrigido pela presença no portal. */
+  status: StatusOperador;
+  maxConcurrentChats: number;
+  currentActiveChats: number;
+  lastActiveAt: number | null;
+  statusMessage: string | null;
+  updatedAt: number;
+}
+
+/**
+ * **A lista de operadores do chat** — a ÚNICA consulta que lê a tabela para listar; as duas funções
+ * abaixo derivam desta. Duas listas com dois SQLs foi como o painel passou a discordar de si mesmo.
+ *
+ * Duas correções moram aqui (set/2026), as duas do mesmo tipo: a tabela `chat_operador_*` guarda o
+ * que foi DECLARADO, e declarado não é o estado atual.
+ *
+ * 1. **Só usuário ATIVO** (`innerJoin` + `USUARIO_ATIVO`): quem saiu da empresa continuava listado
+ *    como operador — a linha de disponibilidade dele nunca é apagada, e desabilitar é justamente o
+ *    gesto do desligamento. Mesma régua de `getUsuariosAtivos`, e o **nome sai de `sys_usuarios`**,
+ *    não do `operatorName` denormalizado (que congela quem trocou de nome).
+ * 2. **Status corrigido pela presença** (`statusEfetivo`): quem se marcava disponível e fechava o
+ *    portal seguia em verde, e a fila esperava por alguém que não estava lá. O `lastActiveAt` desta
+ *    tabela não serve — ele só muda quando a pessoa MEXE no interruptor; a presença de verdade é o
+ *    heartbeat do portal (`sys_status_online`), o mesmo que alimenta "usuários online".
+ *
+ * ⚠️ O estado declarado **não é reescrito** no banco: quem volta encontra o interruptor como
+ * deixou, sem ter de se marcar disponível de novo depois de cada café.
+ */
+export async function getAllOperatorsAvailability(): Promise<OperadorDoPainel[]> {
   const db = await getDb();
   if (!db) return [];
 
   try {
-    const operators = await db.select().from(operatorAvailability)
-      .orderBy(
-        desc(operatorAvailability.isAvailableForChat),
-        asc(operatorAvailability.currentActiveChats)
-      );
+    const linhas = await db.select({
+      operador: operatorAvailability,
+      nome: users.name,
+      online: userOnlineStatus.isOnline,
+      ultimaAtividadeEm: userOnlineStatus.lastActivityAt,
+    })
+      .from(operatorAvailability)
+      .innerJoin(users, eq(users.id, operatorAvailability.operatorId))
+      .leftJoin(userOnlineStatus, eq(userOnlineStatus.userId, operatorAvailability.operatorId))
+      .where(USUARIO_ATIVO);
 
-    return operators;
+    const agora = Date.now();
+    const operadores: OperadorDoPainel[] = linhas.map(
+      ({ operador, nome, online, ultimaAtividadeEm }) => ({
+        id: operador.id,
+        operatorId: operador.operatorId,
+        operatorName: nome || operador.operatorName,
+        isAvailableForChat: operador.isAvailableForChat,
+        /* `isOnline` falso = a aba avisou que saiu; sem isso um `lastActivityAt` recente de quem
+           acabou de fechar o portal ainda contaria como presente por 2 minutos. */
+        status: statusEfetivo(operador.status, online ? ultimaAtividadeEm : null, agora),
+        maxConcurrentChats: operador.maxConcurrentChats,
+        currentActiveChats: operador.currentActiveChats,
+        lastActiveAt: operador.lastActiveAt ?? null,
+        statusMessage: operador.statusMessage ?? null,
+        updatedAt: operador.updatedAt,
+      }),
+    );
+
+    return operadores
+      /* Ordenado por quem pode atender primeiro — e a ordem é a do estado EFETIVO, senão o ausente
+         que se declarou disponível continuaria encabeçando a lista. */
+      .sort(
+        (a, b) =>
+          PRIORIDADE_STATUS[a.status] - PRIORIDADE_STATUS[b.status] ||
+          a.currentActiveChats - b.currentActiveChats ||
+          a.operatorName.localeCompare(b.operatorName, "pt-BR"),
+      );
   } catch (error) {
     console.error("[Database] Failed to get operators availability:", error);
     return [];
@@ -2855,32 +2620,31 @@ export async function getAllOperatorsAvailability(): Promise<OperatorAvailabilit
 }
 
 /**
- * Get available operators (can accept new chats)
+ * Quem pode aceitar um atendimento AGORA — as três condições juntas: disponível, no estado
+ * `available` e com capacidade sobrando.
+ *
+ * Deriva da lista acima, e não de um SQL próprio, porque o `status` que interessa é o **efetivo**:
+ * escrito em SQL, esta consulta teria de repetir a regra de presença e o join do usuário ativo, e
+ * repetir regra é como uma das cópias deixa de receber a correção.
  */
-export async function getAvailableOperators(): Promise<OperatorAvailability[]> {
-  const db = await getDb();
-  if (!db) return [];
-
-  try {
-    const operators = await db.select().from(operatorAvailability)
-      .where(
-        and(
-          eq(operatorAvailability.isAvailableForChat, true),
-          eq(operatorAvailability.status, 'available'),
-          sql`currentActiveChats < maxConcurrentChats`
-        )
-      )
-      .orderBy(asc(operatorAvailability.currentActiveChats));
-
-    return operators;
-  } catch (error) {
-    console.error("[Database] Failed to get available operators:", error);
-    return [];
-  }
+export async function getAvailableOperators(): Promise<OperadorDoPainel[]> {
+  const operadores = await getAllOperatorsAvailability();
+  return operadores.filter(
+    (op) =>
+      op.isAvailableForChat &&
+      op.status === "available" &&
+      op.currentActiveChats < op.maxConcurrentChats,
+  );
 }
 
 /**
  * Get operator stats summary
+ *
+ * ⚠️ `available` aqui é a contagem por **status** (efetivo) — os 4 baldes somam o total de
+ * operadores ativos, que é o que o Painel de Atendimento mostra. **NÃO é "quantos podem atender
+ * agora"**: não checa `isAvailableForChat` nem a capacidade. Para número voltado ao usuário use
+ * `getAvailableOperators()`, que aplica as três condições — foi a divergência que fazia o Dashboard
+ * anunciar "6 disponíveis" com ninguém apto a atender.
  */
 export async function getOperatorStats(): Promise<{
   available: number;
@@ -2893,32 +2657,18 @@ export async function getOperatorStats(): Promise<{
   if (!db) return { available: 0, busy: 0, away: 0, offline: 0, totalInQueue: 0 };
 
   try {
-    const stats = await db.select({
-      status: operatorAvailability.status,
-      count: sql<number>`COUNT(*)`,
-    })
-      .from(operatorAvailability)
-      .groupBy(operatorAvailability.status);
+    /* Conta a MESMA lista que a tela desenha. Agrupar por status em SQL era mais barato e mentia
+       duas vezes: contava operador desligado e chamava de disponível quem fechou o portal. */
+    const operadores = await getAllOperatorsAvailability();
 
-    const queueCount = await db.select({ count: sql<number>`COUNT(*)` })
+    const queueCount = await db.select({ count: somaSql(sql`COUNT(*)`) })
       .from(chatQueue)
       .where(eq(chatQueue.status, 'waiting'));
 
-    const result = {
-      available: 0,
-      busy: 0,
-      away: 0,
-      offline: 0,
+    return {
+      ...contarPorStatus(operadores),
       totalInQueue: queueCount[0]?.count || 0,
     };
-
-    stats.forEach((s) => {
-      if (s.status in result) {
-        (result as any)[s.status] = s.count;
-      }
-    });
-
-    return result;
   } catch (error) {
     console.error("[Database] Failed to get operator stats:", error);
     return { available: 0, busy: 0, away: 0, offline: 0, totalInQueue: 0 };
@@ -2948,7 +2698,6 @@ export async function getOperatorActiveChats(operatorId: number): Promise<ChatQu
     return [];
   }
 }
-
 
 // ============ CHAT RATINGS ============
 
@@ -2990,129 +2739,6 @@ export async function submitChatRating(data: {
     return null;
   }
 }
-
-/**
- * Get rating for a specific conversation
- */
-export async function getChatRatingByConversation(conversationId: number): Promise<ChatRating | null> {
-  const db = await getDb();
-  if (!db) return null;
-  
-  try {
-    const result = await db.select().from(chatRatings)
-      .where(eq(chatRatings.conversationId, conversationId))
-      .limit(1);
-    
-    return result.length > 0 ? result[0] : null;
-  } catch (error) {
-    console.error("[Database] Failed to get chat rating:", error);
-    return null;
-  }
-}
-
-/**
- * Get all ratings for an operator
- */
-export async function getOperatorRatings(operatorId: number): Promise<ChatRating[]> {
-  const db = await getDb();
-  if (!db) return [];
-  
-  try {
-    return await db.select().from(chatRatings)
-      .where(eq(chatRatings.operatorId, operatorId))
-      .orderBy(desc(chatRatings.createdAt));
-  } catch (error) {
-    console.error("[Database] Failed to get operator ratings:", error);
-    return [];
-  }
-}
-
-/**
- * Get operator average rating
- */
-export async function getOperatorAverageRating(operatorId: number): Promise<{ average: number; count: number }> {
-  const db = await getDb();
-  if (!db) return { average: 0, count: 0 };
-  
-  try {
-    const ratings = await db.select().from(chatRatings)
-      .where(eq(chatRatings.operatorId, operatorId));
-    
-    if (ratings.length === 0) return { average: 0, count: 0 };
-    
-    const sum = ratings.reduce((acc, r) => acc + r.rating, 0);
-    return { 
-      average: Math.round((sum / ratings.length) * 10) / 10, 
-      count: ratings.length 
-    };
-  } catch (error) {
-    console.error("[Database] Failed to get operator average rating:", error);
-    return { average: 0, count: 0 };
-  }
-}
-
-/**
- * Get all ratings (admin view)
- */
-export async function getAllChatRatings(limit: number = 50): Promise<ChatRating[]> {
-  const db = await getDb();
-  if (!db) return [];
-  
-  try {
-    return await db.select().from(chatRatings)
-      .orderBy(desc(chatRatings.createdAt))
-      .limit(limit);
-  } catch (error) {
-    console.error("[Database] Failed to get all chat ratings:", error);
-    return [];
-  }
-}
-
-/**
- * Get ratings statistics
- */
-export async function getChatRatingsStats(): Promise<{
-  totalRatings: number;
-  averageRating: number;
-  ratingDistribution: { rating: number; count: number }[];
-}> {
-  const db = await getDb();
-  if (!db) return { totalRatings: 0, averageRating: 0, ratingDistribution: [] };
-  
-  try {
-    const ratings = await db.select().from(chatRatings);
-    
-    if (ratings.length === 0) {
-      return { totalRatings: 0, averageRating: 0, ratingDistribution: [] };
-    }
-    
-    const sum = ratings.reduce((acc, r) => acc + r.rating, 0);
-    const average = Math.round((sum / ratings.length) * 10) / 10;
-    
-    // Calculate distribution
-    const distribution: { [key: number]: number } = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-    ratings.forEach(r => {
-      if (r.rating >= 1 && r.rating <= 5) {
-        distribution[r.rating]++;
-      }
-    });
-    
-    const ratingDistribution = Object.entries(distribution).map(([rating, count]) => ({
-      rating: parseInt(rating),
-      count,
-    }));
-    
-    return {
-      totalRatings: ratings.length,
-      averageRating: average,
-      ratingDistribution,
-    };
-  } catch (error) {
-    console.error("[Database] Failed to get chat ratings stats:", error);
-    return { totalRatings: 0, averageRating: 0, ratingDistribution: [] };
-  }
-}
-
 
 // ============ DASHBOARD METRICS ============
 
@@ -3215,15 +2841,16 @@ export async function getTicketDashboardMetrics(): Promise<TicketDashboardMetric
     }
     const priorityCounts = Array.from(priorityMap.entries()).map(([priority, count]) => ({ priority, count }));
 
-    // Response time calculation (time from creation to first status change from "Novos")
-    // We use the difference between createdAt and updatedAt for resolved/closed tickets
-    const resolvedTickets = allTickets.filter(t => 
-      t.status === 'Em Análise' || t.status === 'Pendente ERP'
-    );
-    
-    const responseTimes = resolvedTickets
-      .map(t => (t.updatedAt - t.createdAt) / (1000 * 60 * 60)) // Convert ms to hours
-      .filter(h => h >= 0);
+    /* TEMPO ATÉ A 1ª RESPOSTA (horas): de `createdAt` até `firstResponseAt`, o marco estampado
+       na 1ª saída de "Novos" (ver shared/suporteIndicadores.ts).
+       ⚠️ Até set/2026 isto era `updatedAt - createdAt` dos chamados em "Em Análise"/"Pendente
+       ERP" — nem eram os resolvidos, e `updatedAt` muda a cada edição: o cartão "Tempo Médio
+       de Resposta" do painel exibia um número sem significado. Chamado antigo sem marco fica
+       FORA da conta (o backfill do apply-schema cobre o histórico com log de atividades). */
+    const responseTimes = allTickets
+      .filter((t) => t.firstResponseAt != null)
+      .map((t) => (t.firstResponseAt! - t.createdAt) / (1000 * 60 * 60))
+      .filter((h) => h >= 0);
 
     const responseTime = {
       average: responseTimes.length > 0 
@@ -3251,13 +2878,10 @@ export async function getTicketDashboardMetrics(): Promise<TicketDashboardMetric
     // Daily trend for last 30 days
     const dailyTrend: { date: string; opened: number; closed: number }[] = [];
     for (let i = 29; i >= 0; i--) {
-      const dayStart = new Date(now - i * 24 * 60 * 60 * 1000);
-      dayStart.setHours(0, 0, 0, 0);
-      const dayEnd = new Date(dayStart);
-      dayEnd.setHours(23, 59, 59, 999);
-      
-      const dayStartMs = dayStart.getTime();
-      const dayEndMs = dayEnd.getTime();
+      /* Dia de SP: na VM (UTC) o setHours deslocava cada barra do gráfico em 3h. */
+      const dia = somarDias(hojeSP(now), -i);
+      const dayStartMs = inicioDoDia(dia);
+      const dayEndMs = fimDoDia(dia);
       
       const opened = allTickets.filter(t => t.createdAt >= dayStartMs && t.createdAt <= dayEndMs).length;
       const closed = allTickets.filter(t => 
@@ -3266,16 +2890,18 @@ export async function getTicketDashboardMetrics(): Promise<TicketDashboardMetric
       ).length;
       
       dailyTrend.push({
-        date: dayStart.toISOString().split('T')[0],
+        date: dia,
         opened,
         closed,
       });
     }
 
-    // Average resolution time by category
+    /* TEMPO DE RESOLUÇÃO por categoria (horas): `createdAt` → `resolvedAt`. Mesma correção do
+       tempo de resposta acima — antes usava `updatedAt` de chamados que nem estavam resolvidos. */
     const categoryResolution = new Map<string, { total: number; count: number }>();
-    for (const t of resolvedTickets) {
-      const hours = (t.updatedAt - t.createdAt) / (1000 * 60 * 60);
+    for (const t of allTickets.filter((t) => t.resolvedAt != null)) {
+      const hours = (t.resolvedAt! - t.createdAt) / (1000 * 60 * 60);
+      if (hours < 0) continue;
       const existing = categoryResolution.get(t.category) || { total: 0, count: 0 };
       existing.total += hours;
       existing.count += 1;
@@ -3395,14 +3021,16 @@ export async function getTicketDashboardMetricsByGroup(
     }
     const priorityCounts = Array.from(priorityMap.entries()).map(([priority, count]) => ({ priority, count }));
 
-    // Response time calculation
-    const resolvedTickets = allTickets.filter(t => 
-      t.status === 'Em Análise' || t.status === 'Pendente ERP'
-    );
-    
-    const responseTimes = resolvedTickets
-      .map(t => (t.updatedAt - t.createdAt) / (1000 * 60 * 60))
-      .filter(h => h >= 0);
+    /* TEMPO ATÉ A 1ª RESPOSTA (horas): de `createdAt` até `firstResponseAt`, o marco estampado
+       na 1ª saída de "Novos" (ver shared/suporteIndicadores.ts).
+       ⚠️ Até set/2026 isto era `updatedAt - createdAt` dos chamados em "Em Análise"/"Pendente
+       ERP" — nem eram os resolvidos, e `updatedAt` muda a cada edição: o cartão "Tempo Médio
+       de Resposta" do painel exibia um número sem significado. Chamado antigo sem marco fica
+       FORA da conta (o backfill do apply-schema cobre o histórico com log de atividades). */
+    const responseTimes = allTickets
+      .filter((t) => t.firstResponseAt != null)
+      .map((t) => (t.firstResponseAt! - t.createdAt) / (1000 * 60 * 60))
+      .filter((h) => h >= 0);
 
     const responseTime = {
       average: responseTimes.length > 0 
@@ -3430,13 +3058,10 @@ export async function getTicketDashboardMetricsByGroup(
     // Daily trend for last 30 days
     const dailyTrend: { date: string; opened: number; closed: number }[] = [];
     for (let i = 29; i >= 0; i--) {
-      const dayStart = new Date(now - i * 24 * 60 * 60 * 1000);
-      dayStart.setHours(0, 0, 0, 0);
-      const dayEnd = new Date(dayStart);
-      dayEnd.setHours(23, 59, 59, 999);
-      
-      const dayStartMs = dayStart.getTime();
-      const dayEndMs = dayEnd.getTime();
+      /* Dia de SP: na VM (UTC) o setHours deslocava cada barra do gráfico em 3h. */
+      const dia = somarDias(hojeSP(now), -i);
+      const dayStartMs = inicioDoDia(dia);
+      const dayEndMs = fimDoDia(dia);
       
       const opened = allTickets.filter(t => t.createdAt >= dayStartMs && t.createdAt <= dayEndMs).length;
       const closed = allTickets.filter(t => 
@@ -3445,16 +3070,18 @@ export async function getTicketDashboardMetricsByGroup(
       ).length;
       
       dailyTrend.push({
-        date: dayStart.toISOString().split('T')[0],
+        date: dia,
         opened,
         closed,
       });
     }
 
-    // Average resolution time by category
+    /* TEMPO DE RESOLUÇÃO por categoria (horas): `createdAt` → `resolvedAt`. Mesma correção do
+       tempo de resposta acima — antes usava `updatedAt` de chamados que nem estavam resolvidos. */
     const categoryResolution = new Map<string, { total: number; count: number }>();
-    for (const t of resolvedTickets) {
-      const hours = (t.updatedAt - t.createdAt) / (1000 * 60 * 60);
+    for (const t of allTickets.filter((t) => t.resolvedAt != null)) {
+      const hours = (t.resolvedAt! - t.createdAt) / (1000 * 60 * 60);
+      if (hours < 0) continue;
       const existing = categoryResolution.get(t.category) || { total: 0, count: 0 };
       existing.total += hours;
       existing.count += 1;
@@ -3506,7 +3133,6 @@ export async function getTicketDashboardMetricsByGroup(
     };
   }
 }
-
 
 // ============ PROJECT ACTIVITY HISTORY ============
 
@@ -3578,7 +3204,6 @@ export async function getRecentProjectActivities(limit: number = 20): Promise<Pr
   }
 }
 
-
 // ============ TICKET EVALUATIONS ============
 
 export async function createTicketEvaluation(data: InsertTicketEvaluation): Promise<void> {
@@ -3604,10 +3229,26 @@ export async function getTicketEvaluationByTicketId(ticketId: number): Promise<T
   }
 }
 
+/**
+ * Leva a categoria corrigida do chamado à CÓPIA que a avaliação guarda (`ticketCategory`) — é ela
+ * que o filtro de categoria da aba Avaliações lê. Ver `tickets.update`.
+ */
+export async function atualizarCategoriaDasAvaliacoes(
+  ticketId: number,
+  categoria: string,
+): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(ticketEvaluations)
+    .set({ ticketCategory: categoria })
+    .where(eq(ticketEvaluations.ticketId, ticketId));
+}
+
 type PublicTicketEvaluation = Omit<TicketEvaluation, 'evaluatorUserId'>;
 
 export async function listTicketEvaluations(filters: {
-  period?: '7d' | '30d' | '90d' | 'all';
+  intervalo?: IntervaloData;
   sectorId?: number;
   rating?: number;
   category?: string;
@@ -3617,12 +3258,14 @@ export async function listTicketEvaluations(filters: {
   if (!db) return [];
   try {
     const conditions: any[] = [];
-    const now = Date.now();
-    if (filters.period && filters.period !== 'all') {
-      const days = filters.period === '7d' ? 7 : filters.period === '30d' ? 30 : 90;
-      const cutoff = now - days * 24 * 60 * 60 * 1000;
-      conditions.push(gte(ticketEvaluations.evaluatedAt, cutoff));
-    }
+    /*
+      ⚠️ Esta janela era SÓ o limite inferior (`>= cutoff`), calculado aqui numa terceira cópia da
+      conta de período. Passava despercebido enquanto o fim era sempre "agora" — mas com intervalo
+      fechado ("01/08 a 31/08") o Histórico listaria avaliações POSTERIORES ao fim escolhido,
+      enquanto os cartões acima, que já limitavam os dois lados, mostrariam outro número. Agora as
+      três consultas da aba passam pelo mesmo `naJanela`.
+    */
+    conditions.push(naJanela(ticketEvaluations.evaluatedAt, janelaDoIntervalo(filters.intervalo, Date.now())));
     if (filters.sectorId) {
       conditions.push(eq(ticketEvaluations.evaluatorSectorId, filters.sectorId));
     }
@@ -3662,46 +3305,74 @@ export async function listTicketEvaluations(filters: {
   }
 }
 
-export async function getTicketEvaluationStats(): Promise<{
+/**
+ * Indicadores da aba Avaliações, **dentro da janela do período**.
+ *
+ * ⚠️ Até set/2026 esta função não recebia período nenhum: os 4 cartões somavam o histórico
+ * inteiro enquanto as abas "Por Semana" e "Histórico" respeitavam o seletor — dois números
+ * contando populações diferentes na mesma tela, com o rótulo dizendo "no período selecionado".
+ *
+ * Também agregava em JS depois de um `select().from(...)` sem `WHERE`, ou seja, carregava a
+ * tabela toda de avaliações a cada abertura da aba. Agora é `GROUP BY` no banco.
+ */
+export async function getTicketEvaluationStats(intervalo?: IntervaloData): Promise<{
   total: number;
   averageRating: number;
   bySector: { sectorName: string; count: number; averageRating: number }[];
   byRating: { rating: number; count: number }[];
 }> {
   const db = await getDb();
-  if (!db) return { total: 0, averageRating: 0, bySector: [], byRating: [] };
+  const vazio = { total: 0, averageRating: 0, bySector: [], byRating: [] };
+  if (!db) return vazio;
   try {
-    const all = await db.select().from(ticketEvaluations).orderBy(desc(ticketEvaluations.evaluatedAt));
-    const total = all.length;
-    const averageRating = total > 0 ? all.reduce((sum, e) => sum + e.rating, 0) / total : 0;
+    /* "Todo o histórico" não tem limite inferior — é o que o `de: null` diz ao `naJanela`. */
+    const janela = naJanela(ticketEvaluations.evaluatedAt, janelaDoIntervalo(intervalo, Date.now()));
+    const semSetor = 'Sem setor';
+    const rotuloSetor = sql`COALESCE(${ticketEvaluations.evaluatorSectorName}, ${semSetor})`;
 
-    // Group by sector
-    const sectorMap = new Map<string, { count: number; sum: number }>();
-    for (const e of all) {
-      const sector = e.evaluatorSectorName || 'Sem setor';
-      const existing = sectorMap.get(sector) || { count: 0, sum: 0 };
-      sectorMap.set(sector, { count: existing.count + 1, sum: existing.sum + e.rating });
-    }
-    const bySector = Array.from(sectorMap.entries()).map(([sectorName, data]) => ({
-      sectorName,
-      count: data.count,
-      averageRating: Math.round((data.sum / data.count) * 10) / 10,
-    }));
+    const [geral, porSetor, porNota] = await Promise.all([
+      db
+        .select({
+          total: somaSql(sql`COUNT(*)`),
+          media: numeroSql(sql`AVG(${ticketEvaluations.rating})`),
+        })
+        .from(ticketEvaluations)
+        .where(janela),
+      db
+        .select({
+          sectorName: textoSql(rotuloSetor),
+          count: somaSql(sql`COUNT(*)`),
+          averageRating: numeroSql(sql`AVG(${ticketEvaluations.rating})`),
+        })
+        .from(ticketEvaluations)
+        .where(janela)
+        .groupBy(rotuloSetor),
+      db
+        .select({ rating: ticketEvaluations.rating, count: somaSql(sql`COUNT(*)`) })
+        .from(ticketEvaluations)
+        .where(janela)
+        .groupBy(ticketEvaluations.rating),
+    ]);
 
-    // Group by rating
-    const ratingMap = new Map<number, number>();
-    for (const e of all) {
-      ratingMap.set(e.rating, (ratingMap.get(e.rating) || 0) + 1);
-    }
-    const byRating = [1, 2, 3, 4, 5].map(r => ({ rating: r, count: ratingMap.get(r) || 0 }));
+    const arredondar1 = (v: number | null) => (v == null ? 0 : Math.round(v * 10) / 10);
+    const contagemPorNota = new Map(porNota.map((r) => [r.rating, r.count]));
 
-    return { total, averageRating: Math.round(averageRating * 10) / 10, bySector, byRating };
+    return {
+      total: geral[0]?.total ?? 0,
+      averageRating: arredondar1(geral[0]?.media ?? null),
+      bySector: porSetor.map((s) => ({
+        sectorName: s.sectorName,
+        count: s.count,
+        averageRating: arredondar1(s.averageRating),
+      })),
+      /* Sempre as 5 notas, inclusive as zeradas: a distribuição precisa das barras vazias. */
+      byRating: [1, 2, 3, 4, 5].map((r) => ({ rating: r, count: contagemPorNota.get(r) ?? 0 })),
+    };
   } catch (error) {
     console.error("[Database] Failed to get ticket evaluation stats:", error);
-    return { total: 0, averageRating: 0, bySector: [], byRating: [] };
+    return vazio;
   }
 }
-
 
 export async function getTicketsPendingEvaluationForUser(userId: number) {
   const db = await getDb();
@@ -3725,7 +3396,10 @@ export async function getTicketsPendingEvaluationForUser(userId: number) {
       .where(
         and(
           eq(tickets.createdById, userId),
-          eq(tickets.status, 'Resolvido / Aguardando Validação')
+          eq(tickets.status, 'Resolvido / Aguardando Validação'),
+          /* Auto-atendimento (criador = responsável) não é avaliado — e antes ficava cutucando
+             no aviso de pendências sem ter como resolver. Ver shared/suporteFluxo.ts. */
+          or(isNull(tickets.assignedToId), ne(tickets.assignedToId, tickets.createdById)),
         )
       )
       .orderBy(desc(tickets.updatedAt));
@@ -3737,46 +3411,56 @@ export async function getTicketsPendingEvaluationForUser(userId: number) {
   }
 }
 
+export type EvaluationWeekSectorRow = {
+  /** Chave ISO da semana, `YYYYWW` (ex.: "202633"). SEMPRE string — ver aviso abaixo. */
+  yearWeek: string;
+  /** Segunda-feira da semana, `YYYY-MM-DD`. */
+  weekStart: string;
+  sector: string | null;
+  averageRating: number;
+  totalEvaluations: number;
+};
 
-export async function getEvaluationsByWeekAndSector(startDate?: Date, endDate?: Date) {
+export async function getEvaluationsByWeekAndSector(
+  startDate?: Date,
+  endDate?: Date,
+): Promise<EvaluationWeekSectorRow[]> {
   const db = await getDb();
   if (!db) return [];
 
   try {
+    /* `evaluatedAt` (não `createdAt`) é o campo de período do resto do painel — os dois nascem
+       iguais no insert, mas a semântica que vale é a da avaliação. */
     const conditions = [];
-    if (startDate) conditions.push(gte(ticketEvaluations.createdAt, startDate.getTime()));
-    if (endDate) conditions.push(lte(ticketEvaluations.createdAt, endDate.getTime()));
+    if (startDate) conditions.push(gte(ticketEvaluations.evaluatedAt, startDate.getTime()));
+    if (endDate) conditions.push(lte(ticketEvaluations.evaluatedAt, endDate.getTime()));
 
     // Use MySQL/TiDB-compatible YEARWEEK function (mode 1 = ISO week, Monday start)
     // SUBDATE(date, days) is fully compatible with TiDB and avoids INTERVAL expr DAY syntax issues
-    const result = await db
+    const instante = sql`FROM_UNIXTIME(${ticketEvaluations.evaluatedAt}/1000)`;
+    const chaveSemana = sql`YEARWEEK(${instante}, 1)`;
+    const inicioSemana = sql`DATE_FORMAT(SUBDATE(${instante}, WEEKDAY(${instante})), '%Y-%m-%d')`;
+
+    /* ⚠️ Os conversores de `db/sqlAgregados` NÃO são decoração: o driver devolve `YEARWEEK` como
+       NÚMERO (202633) e `ROUND(AVG(…))` como STRING ("4.00"). Declarar `sql<string>` não converte
+       nada — era o bug desta aba, que estourava em `yearWeek.localeCompare` ao ordenar as semanas. */
+    return await db
       .select({
-        yearWeek: sql<string>`YEARWEEK(FROM_UNIXTIME(${ticketEvaluations.createdAt}/1000), 1)`,
-        weekStart: sql<string>`DATE_FORMAT(SUBDATE(FROM_UNIXTIME(${ticketEvaluations.createdAt}/1000), WEEKDAY(FROM_UNIXTIME(${ticketEvaluations.createdAt}/1000))), '%Y-%m-%d')`,
+        yearWeek: textoSql(chaveSemana),
+        weekStart: textoSql(inicioSemana),
         sector: ticketEvaluations.evaluatorSectorName,
-        averageRating: sql<number>`ROUND(AVG(${ticketEvaluations.rating}), 2)`,
-        totalEvaluations: sql<number>`COUNT(${ticketEvaluations.id})`,
+        averageRating: somaSql(sql`ROUND(AVG(${ticketEvaluations.rating}), 2)`),
+        totalEvaluations: somaSql(sql`COUNT(${ticketEvaluations.id})`),
       })
       .from(ticketEvaluations)
-      .leftJoin(tickets, eq(ticketEvaluations.ticketId, tickets.id))
       .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .groupBy(
-        sql`YEARWEEK(FROM_UNIXTIME(${ticketEvaluations.createdAt}/1000), 1)`,
-        sql`DATE_FORMAT(SUBDATE(FROM_UNIXTIME(${ticketEvaluations.createdAt}/1000), WEEKDAY(FROM_UNIXTIME(${ticketEvaluations.createdAt}/1000))), '%Y-%m-%d')`,
-        ticketEvaluations.evaluatorSectorName
-      )
-      .orderBy(
-        sql`YEARWEEK(FROM_UNIXTIME(${ticketEvaluations.createdAt}/1000), 1) DESC`,
-        ticketEvaluations.evaluatorSectorName
-      );
-
-    return result;
+      .groupBy(chaveSemana, inicioSemana, ticketEvaluations.evaluatorSectorName)
+      .orderBy(sql`${chaveSemana} DESC`, ticketEvaluations.evaluatorSectorName);
   } catch (error) {
     console.error("[Database] Failed to get evaluations by week and sector:", error);
     return [];
   }
 }
-
 
 // ============ DEV ACTIVITY LOG ============
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle, ChevronRight, Info, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { trpc } from "@/lib/trpc";
 import {
   Dialog,
   DialogContent,
@@ -19,6 +20,13 @@ export interface AnnouncementLike {
   content?: string | null;
   type: string;
   createdAt?: number | null;
+  /**
+   * O usuário DA SESSÃO já abriu este aviso? Ausente = tratado como lido.
+   *
+   * O padrão é "lido" de propósito: quem renderiza a lista sem saber de leitura (uma prévia, uma
+   * tela administrativa) não deve herdar uma tela piscando.
+   */
+  lido?: boolean;
 }
 
 interface AnnouncementStyle {
@@ -26,6 +34,8 @@ interface AnnouncementStyle {
   icon: string; // cor do ícone
   borderL: string; // borda-esquerda de acento
   bg: string; // fundo sutil
+  ring: string; // anel de FOCO (teclado) — na cor do tipo, nunca o `--ring` escuro da marca
+  dot: string; // ponto pulsante de não lido
 }
 
 /**
@@ -33,10 +43,10 @@ interface AnnouncementStyle {
  * switch de cores/ícone em cada painel. Consumido pela lista, pelo modal e por quem mais precisar.
  */
 const STYLES: Record<AnnouncementType, AnnouncementStyle> = {
-  info: { Icon: Info, icon: "text-blue-700", borderL: "border-l-blue-500", bg: "bg-blue-50" },
-  warning: { Icon: AlertTriangle, icon: "text-amber-500", borderL: "border-l-amber-500", bg: "bg-amber-50" },
-  success: { Icon: CheckCircle, icon: "text-emerald-700", borderL: "border-l-emerald-500", bg: "bg-emerald-50" },
-  error: { Icon: AlertCircle, icon: "text-red-600", borderL: "border-l-red-500", bg: "bg-red-50" },
+  info: { Icon: Info, icon: "text-blue-700", borderL: "border-l-blue-500", bg: "bg-blue-50", ring: "ring-blue-400/70", dot: "bg-blue-500" },
+  warning: { Icon: AlertTriangle, icon: "text-amber-500", borderL: "border-l-amber-500", bg: "bg-amber-50", ring: "ring-amber-400/70", dot: "bg-amber-500" },
+  success: { Icon: CheckCircle, icon: "text-emerald-700", borderL: "border-l-emerald-500", bg: "bg-emerald-50", ring: "ring-emerald-400/70", dot: "bg-emerald-500" },
+  error: { Icon: AlertCircle, icon: "text-red-600", borderL: "border-l-red-500", bg: "bg-red-50", ring: "ring-red-400/70", dot: "bg-red-500" },
 };
 
 export function announcementStyle(type: string): AnnouncementStyle {
@@ -89,6 +99,28 @@ function AnnouncementDialog({
  */
 export default function AnnouncementsList({ items, limit = 6 }: { items: AnnouncementLike[]; limit?: number }) {
   const [selecionado, setSelecionado] = useState<AnnouncementLike | null>(null);
+  /**
+   * Avisos abertos AGORA, nesta tela.
+   *
+   * O pulso precisa parar no clique, não quando o servidor responder: sem este registro local, o
+   * aviso seguiria piscando durante a ida e volta da mutation + refetch — e é bem no momento em
+   * que o usuário está lendo o conteúdo na modal.
+   */
+  const [lidosAgora, setLidosAgora] = useState<Set<number>>(() => new Set());
+  const utils = trpc.useUtils();
+  const marcarLido = trpc.announcements.marcarLido.useMutation({
+    /* Invalida para a leitura valer na próxima visita (e nos outros pontos que listam avisos).
+       Falhar aqui não tem tratamento: o pior caso é o aviso voltar a pulsar amanhã. */
+    onSuccess: () => utils.announcements.list.invalidate(),
+  });
+
+  const abrir = (item: AnnouncementLike) => {
+    setSelecionado(item);
+    if (typeof item.id === "number" && item.lido === false && !lidosAgora.has(item.id)) {
+      setLidosAgora((atuais) => new Set(atuais).add(item.id as number));
+      marcarLido.mutate({ id: item.id });
+    }
+  };
 
   if (items.length === 0) {
     return (
@@ -105,16 +137,27 @@ export default function AnnouncementsList({ items, limit = 6 }: { items: Announc
       <ul className="divide-y divide-border">
         {items.slice(0, limit).map((a, idx) => {
           const s = announcementStyle(a.type);
+          /* `lido` ausente = lido: quem lista sem saber de leitura não herda uma tela piscando. */
+          const naoLido = a.lido === false && !(typeof a.id === "number" && lidosAgora.has(a.id));
           return (
             <li key={a.id ?? idx}>
               <button
                 type="button"
-                onClick={() => setSelecionado(a)}
-                title="Ver aviso completo"
+                onClick={() => abrir(a)}
+                title={naoLido ? "Aviso novo — clique para ler" : "Ver aviso completo"}
                 className={cn(
-                  "flex w-full items-start gap-3 border-l-2 px-4 py-3 text-left transition-[filter] hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  /*
+                    ⚠️ O anel de foco usa a cor DO TIPO, não `ring-ring`.
+                    `--ring` é o índigo escuro da marca (oklch 0.415) e, a 2px por dentro de uma
+                    linha clara, lê como um **contorno preto** em volta do aviso — que ainda ficava
+                    preso ali depois de fechar a modal, porque o navegador devolve o foco ao botão
+                    que a abriu. Com a cor do próprio aviso o foco continua visível para quem navega
+                    pelo teclado (não dá para simplesmente apagar) sem parecer defeito.
+                  */
+                  "flex w-full items-start gap-3 border-l-2 px-4 py-3 text-left transition-[filter] hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset",
                   s.borderL,
                   s.bg,
+                  s.ring,
                 )}
               >
                 <s.Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", s.icon)} aria-hidden />
@@ -122,6 +165,31 @@ export default function AnnouncementsList({ items, limit = 6 }: { items: Announc
                   <p className="truncate text-sm font-medium text-foreground">{a.title}</p>
                   {a.content && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{a.content}</p>}
                 </div>
+                {/*
+                  Pulso de "não lido": o PONTO pulsa, com um halo que se expande — o idioma de
+                  notificação que todo mundo já reconhece.
+
+                  ⚠️ A primeira versão pulsava um anel em volta da linha inteira; além de pesado,
+                  ele empilhava com o anel de foco e virava contorno duplo. O ponto diz qual item é
+                  novo (o anel não dizia, numa lista toda não lida), sobrevive ao corte do título e
+                  some no primeiro clique. `motion-reduce` respeita quem pediu menos animação.
+                */}
+                {naoLido && (
+                  <span
+                    className="relative mt-1.5 flex h-2 w-2 shrink-0"
+                    aria-label="Não lido"
+                    title="Aviso novo"
+                  >
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 motion-reduce:hidden",
+                        s.dot,
+                      )}
+                    />
+                    <span aria-hidden className={cn("relative inline-flex h-2 w-2 rounded-full", s.dot)} />
+                  </span>
+                )}
                 <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/40" aria-hidden />
               </button>
             </li>

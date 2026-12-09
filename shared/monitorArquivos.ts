@@ -16,16 +16,29 @@
  *  - ⚫ inativo: fora da janela/dias da agenda, ou coletor offline (nunca "verde falso").
  */
 
-import { type Agenda, AGENDA_TZ, diaMarcado, estaAtivoAgora, formatarHoraMinuto, instanteSP, partesSP } from "./agenda";
+import { type Agenda, diaMarcado, estaAtivoAgora, formatarHoraMinuto } from "./agenda";
+import { FUSO_NEGOCIO, instanteSP, partesSP } from "./datas";
 
 export type TipoMonitoramento = "pedidos" | "geracao";
 export type EstadoEvento = "pendente" | "atrasado" | "lido";
 /** Estado diário de UMA lista no modo 'geracao' (dirigido por snapshot; reseta a cada dia SP). */
 export type EstadoDiaGeracao = "aguardando" | "gerado" | "atrasado";
-export type StatusCor = "verde" | "azul" | "amarelo" | "vermelho" | "inativo";
+export type StatusCor = "verde" | "azul" | "amarelo" | "vermelho" | "dormente" | "inativo";
+
+/**
+ * Dias sem NENHUM pedido para a integração ser considerada **dormente** (≈ 1 mês).
+ *
+ * Não é urgência operacional (nada está travado) e sim **higiene de cadastro**: uma pasta que não
+ * recebe pedido há um mês normalmente virou obsoleta — cliente saiu, layout mudou, caminho morreu.
+ * Por isso tem cor própria (roxo), fora da escala verde→vermelho, e **não dispara WhatsApp**.
+ */
+export const DIAS_DORMENTE = 28;
 export type CategoriaAlerta = "alerta" | "realerta" | "resolvido";
 
 export const EXTENSAO_LIDA_PADRAO = "._RM";
+
+/** Teto das observações livres de uma integração (formulário, schema Zod e gravação). */
+export const OBSERVACOES_MAX = 2000;
 
 /** Normaliza uma extensão: minúscula + garante ponto inicial. Ex.: 'PED' → '.ped', '._RM' → '._rm'. */
 export function normalizarExtensao(ext: string): string {
@@ -62,7 +75,7 @@ export function classificarExtensao(
 /** "14:03" no fuso de São Paulo. */
 export function formatarHoraSP(d: Date): string {
   return new Intl.DateTimeFormat("pt-BR", {
-    timeZone: AGENDA_TZ,
+    timeZone: FUSO_NEGOCIO,
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
@@ -122,6 +135,22 @@ export interface ResumoConfig {
   ultimaCaiuEm: string | null;
   /** Máx. lidoEm (último pedido lido pelo ERP). ISO ou null. */
   ultimaLidaEm: string | null;
+  /**
+   * mtime da pasta (`monarq_config.ultimaPastaMtime`) — usado como âncora de atividade quando **não
+   * há evento nenhum**. Eventos lidos são podados aos 30 dias, então numa pasta parada há anos o
+   * histórico some; o mtime da pasta é o que sobra para saber "desde quando está parada" (é dele
+   * que sai o "há 1374d" no card).
+   */
+  ultimaPastaMtime?: string | null;
+}
+
+/**
+ * Desde quando a integração não recebe pedido — **mesma âncora que o card exibe**: o último pedido
+ * que caiu e, na falta de eventos, o mtime da pasta. Manter a regra e o número da tela na mesma
+ * fonte evita a pior incoerência possível: o card dizer "há 40d" e não estar marcado como dormente.
+ */
+export function ultimaAtividade(resumo: ResumoConfig): string | null {
+  return resumo.ultimaCaiuEm ?? resumo.ultimaPastaMtime ?? null;
 }
 
 export interface StatusPainel {
@@ -178,6 +207,22 @@ export function calcularStatusPainel(params: {
       ancoraEm: resumo.atrasadoMaisAntigo.caiuEm,
       ancoraLabel: "sem leitura",
     };
+  }
+
+  /* Dormente: nenhum pedido há ~1 mês. Vem DEPOIS do vermelho (pedido travado é mais urgente) e
+     ANTES do amarelo/azul — senão uma pasta morta há anos se esconderia entre os "sem pedidos hoje".
+     Se caiu pedido recente, nem chega aqui (a âncora fica nova). */
+  const atividade = ultimaAtividade(resumo);
+  if (atividade) {
+    const dias = (agora.getTime() - new Date(atividade).getTime()) / 86_400_000;
+    if (dias >= DIAS_DORMENTE) {
+      return {
+        cor: "dormente",
+        detalhe: `Sem pedidos há ${Math.floor(dias)} dias`,
+        ancoraEm: atividade,
+        ancoraLabel: "sem pedidos",
+      };
+    }
   }
 
   if (!resumo.ultimaCaiuEm) {

@@ -1,4 +1,3 @@
 .env
 node_modules/
-.wwebjs_auth/
-.wwebjs_cache/
+.wpp_auth/

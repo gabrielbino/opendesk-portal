@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { contar } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -65,7 +66,7 @@ export default function AdminParametros() {
                   ))}
                 </SelectContent>
               </Select>
-              <Badge variant="secondary">{filtered.length} parâmetro(s)</Badge>
+              <Badge variant="secondary">{contar(filtered.length, "parâmetro", "parâmetros")}</Badge>
             </div>
           </div>
 
@@ -94,7 +95,7 @@ export default function AdminParametros() {
                               <Input
                                 value={editValue}
                                 onChange={(e) => setEditValue(e.target.value)}
-                                className="h-7 w-24 text-xs"
+                                className="h-7 w-44 max-w-full text-xs"
                               />
                               <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => {
                                 updateMutation.mutate({ id: p.id, valor: editValue });

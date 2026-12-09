@@ -9,6 +9,8 @@ import type { ResumoConfig, StatusPainel } from "@shared/monitorArquivos";
 export interface ConfigRow {
   id: number;
   nome: string;
+  /** Texto livre (ex.: a que layout pertence). */
+  observacoes: string | null;
   caminho: string;
   tipoMonitoramento: string;
   extensoesPendente: string[];

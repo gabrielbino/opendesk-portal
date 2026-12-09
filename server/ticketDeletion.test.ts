@@ -14,7 +14,6 @@ describe('Ticket Deletion (Admin Only)', () => {
       email: `admin-${Date.now()}@test.com`,
       passwordHash: 'hash',
       role: 'admin',
-      approvalStatus: 'approved',
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });
@@ -26,7 +25,6 @@ describe('Ticket Deletion (Admin Only)', () => {
       email: `user-${Date.now()}@test.com`,
       passwordHash: 'hash',
       role: 'user',
-      approvalStatus: 'approved',
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });

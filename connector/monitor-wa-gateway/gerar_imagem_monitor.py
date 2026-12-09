@@ -25,6 +25,7 @@ COR_RGB = {
     "amarelo": (200, 150, 0),
     "azul": (0, 110, 200),
     "verde": (0, 150, 50),
+    "dormente": (124, 58, 237),
     "inativo": (120, 130, 145),
 }
 COR_LABEL = {
@@ -32,9 +33,22 @@ COR_LABEL = {
     "amarelo": "Atenção",
     "azul": "Aguardando",
     "verde": "OK",
+    "dormente": "Dormente",
     "inativo": "Inativo",
 }
-ORDEM_COR = ["vermelho", "amarelo", "azul", "verde", "inativo"]
+ORDEM_COR = ["vermelho", "dormente", "amarelo", "azul", "verde", "inativo"]
+
+# Cor desconhecida (StatusCor novo no portal antes do deploy deste script) não pode derrubar a
+# imagem do dia: cai no cinza com o próprio nome como rótulo.
+COR_RGB_PADRAO = (120, 130, 145)
+
+
+def cor_rgb(cor):
+    return COR_RGB.get(cor, COR_RGB_PADRAO)
+
+
+def cor_label(cor):
+    return COR_LABEL.get(cor, str(cor).capitalize())
 
 BRANCO = (255, 255, 255)
 TX_ESC = (25, 32, 45)
@@ -122,8 +136,8 @@ def _chips_kpi(draw, x, y, kpis):
         n = int(kpis.get(cor, 0) or 0)
         if n == 0 and cor != "vermelho":
             continue
-        rgb = COR_RGB[cor]
-        rotulo = COR_LABEL[cor]
+        rgb = cor_rgb(cor)
+        rotulo = cor_label(cor)
         texto = f"{n} {rotulo}"
         tw = _texto_largura(draw, texto, F_KPI)
         chip_w = 16 + 10 + tw + 12
@@ -172,7 +186,7 @@ def render(payload, output_path):
             if i % 2 == 1:
                 d.rectangle([MARGEM, y, W - MARGEM, y + ROW_H], fill=ZEBRA)
             cor = it.get("cor", "inativo")
-            rgb = COR_RGB.get(cor, COR_RGB["inativo"])
+            rgb = cor_rgb(cor)
             cy = y + ROW_H / 2
             d.ellipse([MARGEM + 6, cy - 5, MARGEM + 16, cy + 5], fill=rgb)
             nome = _truncar(d, str(it.get("nome") or ""), F_NOME, 300)

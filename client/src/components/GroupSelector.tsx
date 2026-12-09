@@ -1,48 +1,52 @@
-import { trpc } from '@/lib/trpc';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { toast } from 'sonner';
+import SearchCombobox from '@/components/SearchCombobox';
+import { Shield } from 'lucide-react';
+
+/**
+ * Escolha do grupo de acesso de um usuário. **Só apresentação** — quem grava é a tela que o usa.
+ *
+ * Atenção: a gravação mora fora de propósito. Atribuir grupo SOBRESCREVE as permissões
+ * individuais do usuário (o modelo do portal é cópia-na-atribuição), e isso merece confirmação. Com a mutation
+ * aqui dentro, cada linha da tabela carregaria a sua própria modal de confirmação montada —
+ * quinze delas numa página de quinze usuários.
+ *
+ * `SearchCombobox` em vez de `Select`: a lista de grupos tem o tamanho da empresa (14 hoje), e um
+ * `Select` sem busca vira rolagem. O valor viaja como TEXTO para o combobox não mostrar o id do
+ * grupo como se fosse um código de cadastro.
+ */
+
+const SEM_GRUPO = 'none';
 
 interface GroupSelectorProps {
-  userId: number;
+  grupos: { id: number; name: string; description?: string | null }[];
   currentGroupId?: number | null;
+  onChange: (groupId: number | null) => void;
+  disabled?: boolean;
+  className?: string;
 }
 
-export function GroupSelector({ userId, currentGroupId }: GroupSelectorProps) {
-  const { data: groups = [] } = trpc.permissionGroups.list.useQuery();
-  const utils = trpc.useUtils();
-  
-  const assignGroupMutation = trpc.users.assignGroup.useMutation({
-    onSuccess: () => {
-      toast.success('Grupo atribuído com sucesso');
-      utils.userManagement.listAll.invalidate();
-    },
-    onError: (error) => {
-      toast.error(error.message || 'Erro ao atribuir grupo');
-    },
-  });
-
-  const handleGroupChange = (value: string) => {
-    const groupId = value === 'none' ? null : parseInt(value);
-    assignGroupMutation.mutate({ userId, groupId });
-  };
+export function GroupSelector({
+  grupos,
+  currentGroupId,
+  onChange,
+  disabled,
+  className,
+}: GroupSelectorProps) {
+  const opcoes = [
+    { value: SEM_GRUPO, label: 'Sem grupo' },
+    ...grupos.map((g) => ({ value: String(g.id), label: g.name })),
+  ];
 
   return (
-    <Select
-      value={currentGroupId?.toString() || 'none'}
-      onValueChange={handleGroupChange}
-      disabled={assignGroupMutation.isPending}
-    >
-      <SelectTrigger className="w-[180px] bg-muted/50 border-border text-foreground">
-        <SelectValue placeholder="Sem grupo" />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="none">Sem grupo</SelectItem>
-        {groups.map((group: any) => (
-          <SelectItem key={group.id} value={group.id.toString()}>
-            {group.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <SearchCombobox<string>
+      options={opcoes}
+      value={currentGroupId == null ? SEM_GRUPO : String(currentGroupId)}
+      onChange={(v) => onChange(v === SEM_GRUPO ? null : Number(v))}
+      placeholder="Sem grupo"
+      searchPlaceholder="Buscar grupo…"
+      emptyLabel="Nenhum grupo com esse nome."
+      disabled={disabled}
+      icon={<Shield size={13} className="shrink-0 text-muted-foreground" />}
+      className={className}
+    />
   );
 }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { OBSERVACOES_MAX } from "@shared/monitorArquivos";
 import { ACTIONS, MODULES } from "@shared/permissions";
 import { adminProcedure, protectedProcedure, router } from "../_core/trpc";
 import { requirePermission } from "../permissionMiddleware";
@@ -46,6 +47,7 @@ const listaInput = z
 const configInput = z
   .object({
     nome: z.string().min(1).max(160),
+    observacoes: z.string().max(OBSERVACOES_MAX).nullable().optional(),
     // No modo 'geracao' o caminho fica nas listas; a validação condicional está no superRefine.
     caminho: z.string().max(512),
     tipoMonitoramento: z.enum(["pedidos", "geracao"]).optional(),

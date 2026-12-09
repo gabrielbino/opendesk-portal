@@ -37,22 +37,47 @@ const validatePayload = (input: NotificationPayload): NotificationPayload => {
   return { title, content };
 };
 
+/** Tipos aceitos pelo sino — lidos do próprio `createNotification` para não haver segunda lista. */
+type TipoNotificacao = Parameters<typeof db.createNotification>[0]["type"];
+
 /**
- * Notifica o "dono" do projeto na infra PRÓPRIA (sem Manus): grava no **sino interno**
- * (`sys_notificacoes`) para todos os usuários `admin`. Retorna `true` se ao menos 1 admin foi
- * notificado. Antes usava o serviço de notificação do Manus/Forge (indisponível fora do Manus);
- * agora é 100% no banco local — aparece no sino do portal para os admins.
+ * **Grava no sino de todos os admins.** É o primitivo — use este quando algo aconteceu e quem
+ * precisa agir é a administração (cadastro aguardando aprovação, dado velho, alerta de infra).
+ *
+ * ⚠️ **Nunca lança.** Toda falha vira aviso no log e `false` no retorno: notificação é efeito
+ * colateral, e derrubar o cadastro de um funcionário porque o sino falhou seria trocar um
+ * incômodo por um bloqueio.
+ *
+ * `actionUrl` é o que transforma o aviso em atalho — sem ele o admin lê "alguém aguarda aprovação"
+ * e ainda tem de caçar a tela.
  */
-export async function notifyOwner(payload: NotificationPayload): Promise<boolean> {
+export async function notificarAdmins(payload: {
+  title: string;
+  content: string;
+  /** Define ícone e cor no sino. `system` é o balde neutro. */
+  type?: TipoNotificacao;
+  /** Para onde o clique leva (rota do portal). */
+  actionUrl?: string;
+}): Promise<boolean> {
   const { title, content } = validatePayload(payload);
   try {
-    const admins = await db.getUsersByRole("admin");
+    /* Só admin ATIVO, a mesma régua do `USUARIO_ATIVO`: desabilitar é o gesto do desligamento, e
+       quem saiu da empresa não deve acumular aviso que ninguém lerá. */
+    const admins = (await db.getUsersByRole("admin")).filter((u) => u.enabled);
     if (admins.length === 0) {
-      console.warn("[Notification] Nenhum admin cadastrado para notificar.");
+      console.warn("[Notification] Nenhum admin ativo para notificar.");
       return false;
     }
     await Promise.all(
-      admins.map((u) => db.createNotification({ userId: u.id, type: "system", title, message: content })),
+      admins.map((u) =>
+        db.createNotification({
+          userId: u.id,
+          type: payload.type ?? "system",
+          title,
+          message: content,
+          actionUrl: payload.actionUrl,
+        }),
+      ),
     );
     console.log(`[Notification] Notificação gravada no sino de ${admins.length} admin(s).`);
     return true;
@@ -60,4 +85,13 @@ export async function notifyOwner(payload: NotificationPayload): Promise<boolean
     console.warn("[Notification] Falha ao gravar no sino interno:", error);
     return false;
   }
+}
+
+/**
+ * Notifica o "dono" do projeto na infra PRÓPRIA (sem Manus). Hoje é `notificarAdmins` com o texto
+ * de sistema — o nome sobrevive porque é o que os alertas de infra (freshness, systemRouter) já
+ * chamam, e porque "dono" descreve a intenção deles: avisar quem responde pelo ambiente.
+ */
+export async function notifyOwner(payload: NotificationPayload): Promise<boolean> {
+  return notificarAdmins(payload);
 }

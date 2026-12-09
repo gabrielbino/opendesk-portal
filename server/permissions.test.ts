@@ -223,9 +223,10 @@ describe('Group Permissions Integration', () => {
       name: 'Test User',
       email: `test${Date.now()}@example.com`,
       passwordHash: 'test',
-      groupId: group.id,
+      /* O grupo INTEIRO: `createUser` copia as permissões dele para a linha do usuário. Passar só
+         o id (como era) gravava o vínculo sem os acessos. */
+      grupo: group,
       role: 'user',
-      approvalStatus: 'approved',
     });
 
     expect(user).toBeDefined();

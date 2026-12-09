@@ -1,5 +1,5 @@
 /**
- * Cliente COMPARTILHADO da API Erp (executor de queries nomeadas).
+ * Cliente COMPARTILHADO da API do ERP (executor de queries nomeadas).
  *
  * Reutilizável por qualquer módulo do projeto — não é específico do Superestocados.
  * Cuida de: login, cache do token (com retry automático em 401) e POST autenticado.
@@ -14,6 +14,8 @@
  *   const r = await erpApiPost("api/bancos", { ... });
  */
 
+import { TRPCError } from "@trpc/server";
+
 const API_URL = (process.env.ERP_API_URL ?? "").replace(/\/+$/, "");
 const API_USER = process.env.ERP_API_USER ?? "";
 const API_SENHA = process.env.ERP_API_SENHA ?? "";
@@ -23,7 +25,7 @@ const TOKEN_TTL_MAX_MS = 25 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 90_000;
 let tokenCache: { token: string; exp: number } | null = null;
 
-/** A API Erp está configurada (URL + credenciais)? */
+/** A API do ERP está configurada (URL + credenciais)? */
 export function erpApiConfigurada(): boolean {
   return Boolean(API_URL && API_USER && API_SENHA);
 }
@@ -38,11 +40,11 @@ async function getToken(): Promise<string> {
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) {
-    throw new Error(`Login na API Erp falhou: HTTP ${res.status}`);
+    throw new Error(`Login na API do ERP falhou: HTTP ${res.status}`);
   }
   const data = await res.json();
   if (!data?.token) {
-    throw new Error("Login na API Erp não retornou 'token'.");
+    throw new Error("Login na API do ERP não retornou 'token'.");
   }
 
   // expiraEm ex.: "2026-06-18 19:41:33.59" (sem fuso). Usamos como dica e limitamos
@@ -57,7 +59,7 @@ async function getToken(): Promise<string> {
 }
 
 /** Limpa o token em cache (força novo login na próxima chamada). */
-export function resetErpToken() {
+export function resetOpenDeskToken() {
   tokenCache = null;
 }
 
@@ -77,7 +79,15 @@ export async function erpApiPost<T = any>(path: string, body: unknown, retried =
   }
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`API Erp ${path}: HTTP ${res.status} ${txt.slice(0, 200)}`);
+    const msg = `API do ERP ${path}: HTTP ${res.status} ${txt.slice(0, 200)}`;
+    /* 4xx é **determinístico**: parâmetro faltando, chave errada, payload inválido — repetir dá o
+       mesmo erro. Marcamos como BAD_REQUEST para o `retryLink` do client não insistir 5 vezes com
+       backoff (~31s de tela travada antes de mostrar a falha). 5xx e timeout seguem como erro
+       comum, esses valem retry. */
+    if (res.status >= 400 && res.status < 500) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: msg });
+    }
+    throw new Error(msg);
   }
   return res.json() as Promise<T>;
 }

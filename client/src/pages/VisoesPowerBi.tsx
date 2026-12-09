@@ -1,4 +1,4 @@
-import { BarChart3, TrendingUp, PieChart, Activity } from 'lucide-react';
+import { BarChart3, TrendingUp, PieChart, Activity, Factory } from 'lucide-react';
 import ModuleHub from '@/components/templates/ModuleHub';
 import type { SubmoduleConfig } from '@/components/templates/ModuleHub';
 
@@ -29,6 +29,15 @@ const submodules: SubmoduleConfig[] = [
     icon: <Activity size={24} />,
     path: '/indicadores/iqvia-bi',
     color: 'from-violet-500 to-violet-600',
+  },
+  {
+    id: 'indicadores-fabricantes-bi',
+    permissionKey: 'INDICADORES_FABRICANTES_BI',
+    name: 'Vendas por Fabricante',
+    description: 'Desempenho de vendas por fabricante',
+    icon: <Factory size={24} />,
+    path: '/indicadores/fabricantes-bi',
+    color: 'from-sky-500 to-sky-600',
   },
 ];
 

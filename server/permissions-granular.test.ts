@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { hasPermission, hasModulePermission, MODULES, ACTIONS } from '@shared/permissions';
+import {
+  hasPermission,
+  hasModulePermission,
+  MODULES,
+  ACTIONS,
+  PERMISSION_TREE,
+  collectLeafModules,
+  type PermissionNode,
+} from '@shared/permissions';
 
 describe('Granular Permissions System', () => {
   describe('hasPermission - Granular CRUD', () => {
@@ -113,6 +121,40 @@ describe('Granular Permissions System', () => {
       expect(MODULES.SUPERESTOCADOS).toBe('superestocados');
       expect(MODULES.CONTRATOS).toBe('contratos');
       expect(MODULES.REPASSES).toBe('repasses');
+    });
+  });
+
+  /**
+   * A PERMISSION_TREE é a FONTE ÚNICA da atribuição de permissões (por usuário e por grupo) e da
+   * visibilidade dos hubs. Módulo que não está nela é **impossível de conceder pela UI**.
+   *
+   * Foi exatamente o que aconteceu até set/2026: o painel de Grupos de Permissões tinha uma cópia
+   * própria da árvore, com 8 módulos, e ninguém conseguia dar Rupturas, Pescador, Formação de Preço
+   * e outros 10 por grupo. Este teste é a trava: módulo novo em MODULES sem entrada na árvore
+   * quebra o build.
+   */
+  describe('PERMISSION_TREE cobre todos os módulos', () => {
+    /** Chaves de HUB, mantidas em MODULES por compatibilidade com grants antigos: não gateiam nada
+        (nenhum PermissionGuard/requirePermission as usa) e por isso ficam fora da árvore. */
+    const APENAS_HUB: string[] = [MODULES.GESTAO_NEGOCIOS, MODULES.CONTRATOS];
+
+    const folhas = new Set(PERMISSION_TREE.flatMap(collectLeafModules));
+
+    it('todo módulo de MODULES é concedível (ou é chave de hub legada)', () => {
+      const fora = Object.values(MODULES).filter((m) => !folhas.has(m) && !APENAS_HUB.includes(m));
+      expect(fora).toEqual([]);
+    });
+
+    it('toda folha da árvore existe em MODULES', () => {
+      const orfas = [...folhas].filter((m) => !Object.values(MODULES).includes(m));
+      expect(orfas).toEqual([]);
+    });
+
+    it('nenhum nó é hub e folha ao mesmo tempo (a UI trata os dois casos separadamente)', () => {
+      const walk = (nos: PermissionNode[]): PermissionNode[] =>
+        nos.flatMap((n) => [n, ...walk(n.children ?? [])]);
+      const ambiguos = walk(PERMISSION_TREE).filter((n) => n.module && n.children?.length);
+      expect(ambiguos.map((n) => n.label)).toEqual([]);
     });
   });
 

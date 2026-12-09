@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { contar } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -369,13 +370,26 @@ export function TicketKanbanBoard({
   }, [columnOrder]);
 
   const updateTicketMutation = trpc.tickets.update.useMutation({
+    /*
+      Atualização otimista: aplica na tela SÓ os campos que a mudança enviou. Escrever
+      `status: newData.status` sempre gravava `undefined` no cartão quando a mudança era de
+      responsável ou de ordem — o cartão sumia de todas as colunas até a lista recarregar, e o
+      próximo arraste agia sobre esse estado. Também não cancela mais as recargas de
+      `tickets.list`: o cancelamento valia para TODA consulta do procedimento (inclusive a da
+      tela do Suporte), e várias mudanças seguidas deixavam a lista velha por mais tempo.
+    */
     onMutate: async (newData) => {
-      await utils.tickets.list.cancel();
       const previousTickets = localTickets;
       setLocalTickets((prev) =>
         prev.map((t) =>
           t.id === newData.id
-            ? { ...t, status: newData.status as string, order: newData.order ?? t.order }
+            ? {
+                ...t,
+                ...(newData.status !== undefined && { status: newData.status }),
+                ...(newData.order !== undefined && { order: newData.order }),
+                ...(newData.assignedToId !== undefined && { assignedToId: newData.assignedToId }),
+                ...(newData.assignedToName !== undefined && { assignedToName: newData.assignedToName }),
+              }
             : t
         )
       );
@@ -606,7 +620,7 @@ export function TicketKanbanBoard({
                 <div className={`h-1 rounded-full ${activeColumn.color} opacity-60`} />
               </div>
               <div className="p-2 text-center text-xs text-blue-500 py-6">
-                {(grouped[activeColumn.id] ?? []).length} chamado(s)
+                {contar((grouped[activeColumn.id] ?? []).length, "chamado", "chamados")}
               </div>
             </div>
           )}

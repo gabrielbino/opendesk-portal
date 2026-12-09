@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { hojeSP } from "@shared/datas";
 
 /**
  * Tests for the campaign system helpers and logic
@@ -120,7 +121,7 @@ describe("Campaign Business Logic", () => {
   });
 
   it("campaign ending today should be 'urgente' (within 3 days)", () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = hojeSP();
     const status = getCampanhaStatus(today);
     // Today means 0 days remaining, which is <= 3, so urgente
     expect(status).toBe("urgente");

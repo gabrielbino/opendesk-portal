@@ -22,15 +22,18 @@ export type PanelHeaderColor =
   | "blue"
   | "blue2"
   | "emerald"
+  | "emerald2"
   | "teal"
   | "cyan"
   | "amber"
   | "orange"
   | "red"
+  | "rose"
   | "violet"
   | "slate"
   | "sky"
-  | "sky2";
+  | "sky2"
+  | "lime";
 
 /**
  * Gradientes por cor — strings LITERAIS (não montar dinamicamente: o JIT do Tailwind só inclui
@@ -41,15 +44,18 @@ const COLOR_GRADIENTS: Record<PanelHeaderColor, string> = {
   blue: "from-blue-500 to-cyan-600",
   blue2: "from-blue-500 to-blue-600",
   emerald: "from-emerald-500 to-emerald-600",
+  emerald2: "from-emerald-500 to-teal-600",
   teal: "from-teal-500 to-teal-600",
   cyan: "from-cyan-500 to-cyan-600",
   amber: "from-amber-500 to-amber-600",
   orange: "from-orange-500 to-orange-600",
   red: "from-red-500 to-red-600",
+  rose: "from-rose-500 to-rose-600",
   violet: "from-violet-500 to-violet-600",
   slate: "from-slate-500 to-slate-600",
   sky: "from-sky-500 to-sky-600",
-  sky2: "from-sky-600 to-sky-700"
+  sky2: "from-sky-600 to-sky-700",
+  lime: "from-lime-500 to-green-600"
 };
 
 export interface PanelHeaderProps {

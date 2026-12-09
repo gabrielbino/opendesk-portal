@@ -1,8 +1,8 @@
 import { TrendingUp } from "lucide-react";
 import PowerBiEmbed from "@/components/PowerBiEmbed";
 
-const POWERBI_EMBED_URL =
-  "https://app.powerbi.com/view?r=eyJrIjoiMzRiOTg5OTEtZjY3YS00NGNhLWI5MGMtYjMwMWYwNjliY2UwIiwidCI6Ijg4OWYwYWE3LWM2YjUtNDA4YS1hZTY5LTY0NjJhNjEzYWRlZiJ9";
+/** URL de incorporação do relatório (Power BI → Publicar na web / Incorporar). Vazia na demo. */
+const POWERBI_EMBED_URL: string = import.meta.env.VITE_POWERBI_VENDAS_URL ?? "";
 
 export default function IndicadoresVendasBi() {
   return (

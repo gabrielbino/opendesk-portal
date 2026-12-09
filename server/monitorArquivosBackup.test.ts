@@ -6,7 +6,7 @@ import {
   mesEhAntigo,
   spInicioDoDia,
 } from "@shared/monitorArquivosBackup";
-import { partesSP } from "@shared/agenda";
+import { partesSP } from "@shared/datas";
 
 describe("dataSP / anoMesSP / spInicioDoDia", () => {
   it("formata data e mês no fuso SP", () => {

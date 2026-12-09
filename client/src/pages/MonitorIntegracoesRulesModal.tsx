@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { X } from "lucide-react";
-import type { StatusCor } from "@shared/monitorArquivos";
+import { DIAS_DORMENTE, type StatusCor } from "@shared/monitorArquivos";
 import { StatusBadge } from "@/components/monitor-arquivos/statusVisual";
 
 /**
@@ -31,7 +31,7 @@ export default function MonitorIntegracoesRulesModal({
 }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-2xl flex-col gap-0 overflow-hidden p-0">
+      <DialogContent padded={false} className="flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col gap-0 overflow-hidden">
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-card px-4 py-4 sm:px-6">
           <DialogTitle className="min-w-0 flex-1 text-base font-semibold leading-tight sm:text-lg">
             Regras do Monitor de Integrações
@@ -91,6 +91,10 @@ function ConteudoLer() {
     {
       cor: "verde",
       descricao: "Caiu pedido recentemente (na última hora / dentro do tempo previsto) e está sendo lido no prazo.",
+    },
+    {
+      cor: "dormente",
+      descricao: `Não cai pedido nenhum há ${DIAS_DORMENTE} dias ou mais — a integração provavelmente ficou obsoleta (cliente saiu, layout mudou, caminho morreu). É revisão de cadastro, não urgência: fica fora da escala verde→vermelho, ordena no fim do painel e NÃO dispara WhatsApp. O tempo é o mesmo que o card exibe (último pedido; se a pasta nunca teve pedido, a última vez que ela mexeu).`,
     },
     { cor: "inativo", descricao: "Fora do dia/horário de acompanhamento, ou o coletor está offline. Sem alertas." },
   ];

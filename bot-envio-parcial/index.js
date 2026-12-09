@@ -12,7 +12,7 @@
 
 require("dotenv").config();
 
-const { Client, LocalAuth, MessageMedia } = require("whatsapp-web.js");
+const { criarClienteWa } = require("./whatsappCliente");
 const qrcodeTerminal = require("qrcode-terminal");
 const QRCode = require("qrcode");
 const cron = require("node-cron");
@@ -22,7 +22,7 @@ const path = require("path");
 const fs = require("fs");
 
 // Carimbo de versão — aparece no log ao subir, para confirmar qual código está rodando.
-const BOT_VERSION = "2026-07-02b · temporários em .painel-tmp + limpeza no boot; gerências ocultas";
+const BOT_VERSION = "2026-09-24f · desliga fechando o navegador + limpa perfil apos falhas seguidas";
 
 // ── Configuração via .env ─────────────────────────────────────────────────────
 const HELPDESK_URL = (process.env.HELPDESK_URL || "http://localhost:3000").replace(/\/+$/, "");
@@ -185,6 +185,15 @@ async function heartbeat() {
       }
     }
 
+    // Verifica se algum envio pediu ATUALIZAR (recalcular da base e republicar, SEM enviar).
+    // É o botão "Atualizar" do portal — destrava RCAs/médias/previews defasados sem mandar msg.
+    for (const envio of envios) {
+      if (envio.forcarAtualizacao === true) {
+        addLog("info", `Atualização de dados solicitada pelo portal (sem envio): ${envio.nome}`);
+        enfileirarEnvio(envio, "atualizar", true);
+      }
+    }
+
     // Verifica destinatários com envio/teste INDIVIDUAL solicitado (forcar por vínculo)
     for (const envio of envios) {
       if (Array.isArray(envio.destinatarios)) {
@@ -254,14 +263,16 @@ async function heartbeat() {
  * Se o WhatsApp não estiver pronto, o envio fica na fila e será processado
  * quando o WhatsApp ficar ready (evento 'ready') ou no próximo ciclo de drenagem.
  */
-function enfileirarEnvio(envio, origem = "desconhecido") {
-  // Evita duplicatas na fila (mesmo envio.id)
-  const jaNaFila = filaEnviosForcados.some((item) => item.envio.id === envio.id);
+function enfileirarEnvio(envio, origem = "desconhecido", apenasAtualizar = false) {
+  // Evita duplicatas na fila (mesmo envio.id + mesmo MODO — envio × atualização podem coexistir).
+  const jaNaFila = filaEnviosForcados.some(
+    (item) => item.envio.id === envio.id && !!item.apenasAtualizar === !!apenasAtualizar,
+  );
   if (jaNaFila) {
     addLog("info", `Envio ${envio.nome} ja esta na fila — ignorando duplicata (${origem})`);
     return;
   }
-  filaEnviosForcados.push({ envio, origem, ts: Date.now() });
+  filaEnviosForcados.push({ envio, origem, apenasAtualizar, ts: Date.now() });
   addLog("info", `Envio ${envio.nome} enfileirado (origem: ${origem}, fila: ${filaEnviosForcados.length})`);
   // Tenta drenar imediatamente
   drenarFila();
@@ -283,9 +294,9 @@ async function drenarFila() {
   }
 
   // Pega o próximo da fila
-  const { envio, origem } = filaEnviosForcados.shift();
-  addLog("info", `Processando envio da fila: ${envio.nome} (origem: ${origem})`);
-  await buscarEEnviarPorEnvio(envio);
+  const { envio, origem, apenasAtualizar } = filaEnviosForcados.shift();
+  addLog("info", `Processando ${apenasAtualizar ? "atualização" : "envio"} da fila: ${envio.nome} (origem: ${origem})`);
+  await buscarEEnviarPorEnvio(envio, { apenasAtualizar });
 
   // Após terminar, tenta drenar o próximo (recursivo com delay para não travar)
   if (filaEnviosForcados.length > 0) {
@@ -481,10 +492,10 @@ async function buscarDados(envio) {
 
 /**
  * Gerências "cross-estado": o recorte por área dessas une os RCAs de SC e RS
- * numa imagem só (cada RCA com a média do seu estado). Ex.: GV KA MICHEL (key
+ * numa imagem só (cada RCA com a média do seu estado). Ex.: GV KEY ACCOUNT (key
  * account, vende em SC e RS) — o contato do gerente recebe SC + RS juntos.
  */
-const GERENCIAS_COMBINADAS = ["GV KA MICHEL"];
+const GERENCIAS_COMBINADAS = ["GV KEY ACCOUNT"];
 
 /**
  * Une os RCAs de uma gerência nas consultas SC (estabe 1) e RS (estabe 2),
@@ -503,7 +514,7 @@ async function buscarGerenteCombinado(nomeGerente, todosVendedores = true, rcasO
   // Cada RCA usa o ESTADO DE ORIGEM pelo prefixo do nome de guerra: "RS " → RS
   // (pedido+média estabe 2); senão → SC (estabe 1). Bate com os painéis de cada
   // estado mesmo quando o RCA aparece nas duas consultas (ex.: KA ELOA é SC; RS
-  // FERNANDO é RS). Mesma regra usada na separação do painel completo.
+  // o gerente é do RS). Mesma regra usada na separação do painel completo.
   const rows = [];
   const mediasRca = {};
   const rcas = new Set([...scRows, ...rsRows].map((r) => r.Rca || "").filter(Boolean));
@@ -536,8 +547,8 @@ function rcaEhRs(rca) {
 }
 
 /**
- * Monta o painel completo aplicando a separação das gerências cross-estado (GV KA
- * MICHEL): no envio SC ficam só os RCAs SC; no RS só os RS; a média do gerente é
+ * Monta o painel completo aplicando a separação das gerências cross-estado (GV KEY
+ * ACCOUNT): no envio SC ficam só os RCAs SC; no RS só os RS; a média do gerente é
  * recalculada apenas com os RCAs da casa. Auto-contido (não refaz consulta).
  * Usado TANTO no ciclo agendado quanto no envio/teste por destinatário.
  */
@@ -581,13 +592,19 @@ function montarPainelCompleto(envio, rows, medias, mediasGerRca) {
   // completo. Gerência nova (fora da allowlist) NÃO aparece — entra desmarcada,
   // o operador escolhe exibir no portal. `gerentesVisiveis` null/ausente = legado
   // (sem allowlist definida) ⇒ mostra todas, sem filtrar (evita regressão).
+  /* ⚠️ `mediasGerencias` é a lista de TODAS as gerências da consulta, ANTES da allowlist — é o
+     que vai ao portal como `medias` e vira a lista de opções a marcar. Publicar a já filtrada
+     (como era) criava uma armadilha: allowlist errada escondia a gerência do painel E da própria
+     lista de opções, e não havia como remarcá-la pela tela (28/09/2026: o SC ficou com a lista
+     do RS e as GVSC sumiram das duas). */
+  const mediasGerencias = { ...mediasPainel };
   const visiveis = Array.isArray(envio.gerentesVisiveis) ? new Set(envio.gerentesVisiveis) : null;
   if (visiveis) {
     rowsPainel = rowsPainel.filter((r) => visiveis.has(r.Gerente));
     for (const g of Object.keys(mediasPainel)) if (!visiveis.has(g)) delete mediasPainel[g];
   }
 
-  return { rowsPainel, mediasPainel };
+  return { rowsPainel, mediasPainel, mediasGerencias };
 }
 
 /**
@@ -718,30 +735,25 @@ function gerarImagem(rows, mediasArg, envio, modo = "painel", ordemArg = null, t
  */
 async function enviarParaDestino(dest, imagePath, envio) {
   const MAX_TENTATIVAS = 3;
+  /* Id que o WhatsApp devolveu para este destino. Vai no log do erro: sem ele, uma
+     falha vinda de dentro do bundle do WhatsApp Web ("...must include an id
+     property...") não diz sequer para qual endereço o envio foi tentado — e é
+     justamente o sufixo (@c.us, @lid, @g.us) que separa as causas possíveis. */
+  let alvoResolvido = null;
   for (let tentativa = 1; tentativa <= MAX_TENTATIVAS; tentativa++) {
     try {
-      const media = MessageMedia.fromFilePath(imagePath);
-      if (dest.tipo === "grupo") {
-        const chats = await clienteWA.getChats();
-        const grupo = chats.find((c) => c.isGroup && c.name === dest.identificador);
-        if (!grupo) {
-          addLog("erro", `Grupo "${dest.identificador}" nao encontrado (${envio.nome})`);
-          return false;
-        }
-        await grupo.sendMessage(media, { caption: "" });
-      } else {
-        const num = String(dest.identificador).replace(/\D/g, "");
-        const numberId = await clienteWA.getNumberId(num);
-        if (!numberId) {
-          addLog("erro", `Numero de ${dest.nome} (${num}) nao esta no WhatsApp (${envio.nome})`);
-          return false;
-        }
-        await clienteWA.sendMessage(numberId._serialized, media, { caption: "" });
-      }
+      alvoResolvido = await clienteWA.enviarImagem(dest, imagePath);
       addLog("ok", `Enviado para ${dest.nome} (${envio.nome})`);
       return true;
     } catch (err) {
-      addLog("warn", `Tentativa ${tentativa} falhou para ${dest.nome} (${envio.nome}): ${err.message}`);
+      /* Destino que não existe não é falha passageira — repetir três vezes só atrasaria
+         os outros destinos da fila. */
+      if (err && err.naoEncontrado) {
+        addLog("erro", `${err.message} (${envio.nome})`);
+        return false;
+      }
+      const alvo = alvoResolvido ? ` [alvo: ${alvoResolvido}]` : "";
+      addLog("warn", `Tentativa ${tentativa} falhou para ${dest.nome} (${envio.nome}): ${err.message}${alvo}`);
       if (tentativa === MAX_TENTATIVAS) {
         addLog("erro", `Envio falhou apos ${MAX_TENTATIVAS} tentativas: ${dest.nome} (${envio.nome})`);
         return false;
@@ -752,11 +764,34 @@ async function enviarParaDestino(dest, imagePath, envio) {
   return false;
 }
 
-/** Publica no portal a lista de grupos de que a conta participa (dropdown da UI). */
-async function publicarGruposWa() {
+/**
+ * Publica no portal a lista de grupos de que a conta participa (dropdown da UI).
+ *
+ * ⚠️ **Lista vazia não é publicada.** Ao ficar pronto, o WhatsApp ainda está `SYNCING`
+ * e as conversas só chegam alguns segundos depois — medido em 24/09/2026: o `pronto`
+ * saiu às 17:48:36 e o `MAIN` só às 17:48:55. Publicar ali gravou **zero grupos** por
+ * cima da lista boa, e o operador perdeu o dropdown para escolher destino (o envio em si
+ * não depende dele: o grupo é resolvido pelo nome na hora de enviar).
+ *
+ * Por isso: tenta de novo enquanto vier vazio e, se nunca encher, **não escreve nada** —
+ * conta que participa de zero grupos é hipótese muito mais rara do que sincronização
+ * atrasada, e manter a lista velha é melhor do que apagá-la. O custo aceito: se um dia a
+ * conta realmente sair de todos os grupos, o dropdown fica desatualizado até alguém
+ * publicar de novo.
+ */
+async function publicarGruposWa(tentativa = 1) {
+  const MAX_TENTATIVAS = 5;
+  const ESPERA_MS = 15000;
   try {
-    const chats = await clienteWA.getChats();
-    const grupos = [...new Set(chats.filter((c) => c.isGroup).map((c) => c.name).filter(Boolean))];
+    const grupos = await clienteWA.listarGrupos();
+    if (grupos.length === 0 && tentativa < MAX_TENTATIVAS) {
+      setTimeout(() => publicarGruposWa(tentativa + 1), ESPERA_MS);
+      return;
+    }
+    if (grupos.length === 0) {
+      addLog("warn", "Lista de grupos veio vazia — mantendo a anterior no portal");
+      return;
+    }
     await api("v2/grupos", { grupos });
     addLog("info", `${grupos.length} grupos do WhatsApp publicados no portal`);
   } catch (e) {
@@ -776,46 +811,58 @@ async function publicarPreview(slug, imagePath) {
 
 // ── Pipeline de envio (por envio/região) ─────────────────────────────────────
 
-async function buscarEEnviarPorEnvio(envio) {
+async function buscarEEnviarPorEnvio(envio, opts = {}) {
+  // apenasAtualizar = recalcula da base e republica (médias/RCAs/previews) SEM enviar no WhatsApp.
+  // É o botão "Atualizar" do portal: roda mesmo pausado e mesmo com o WhatsApp fora do ar (não envia).
+  const apenasAtualizar = opts.apenasAtualizar === true;
   if (sending) {
     // Não deveria chegar aqui se a fila está funcionando, mas por segurança:
-    addLog("warn", `Ciclo de envio ja em andamento — reenfileirando (${envio.nome})`);
-    filaEnviosForcados.unshift({ envio, origem: "reenfileirado", ts: Date.now() });
+    addLog("warn", `Ciclo ja em andamento — reenfileirando (${envio.nome})`);
+    filaEnviosForcados.unshift({ envio, origem: "reenfileirado", apenasAtualizar, ts: Date.now() });
     return;
   }
   if (!envio.queryKey) {
     addLog("erro", `Envio sem queryKey — ignorado (${envio.nome})`);
     return;
   }
-  if (envio.pausado) {
+  if (envio.pausado && !apenasAtualizar) {
     addLog("warn", `Envio pausado — ignorado (${envio.nome})`);
     return;
   }
-  if (!clienteWA || connPhase !== "rodando") {
+  if ((!clienteWA || connPhase !== "rodando") && !apenasAtualizar) {
     addLog("warn", `WhatsApp nao pronto (${connPhase}) — reenfileirando (${envio.nome})`);
-    filaEnviosForcados.unshift({ envio, origem: "wa-nao-pronto", ts: Date.now() });
+    filaEnviosForcados.unshift({ envio, origem: "wa-nao-pronto", apenasAtualizar, ts: Date.now() });
     return;
   }
 
   sending = true;
   try {
-    addLog("info", `Iniciando ciclo de envio para: ${envio.nome}`);
+    addLog("info", `Iniciando ${apenasAtualizar ? "atualização de dados (sem envio)" : "ciclo de envio"} para: ${envio.nome}`);
 
     // 1. Dados (SQL Server local)
     const dados = await buscarDados(envio);
     if (!dados) return; // erro de banco já logado
     const { rows, medias, mediasRca, mediasGerRca } = dados;
     if (!rows || rows.length === 0) {
+      // Médias e RCAs por área vêm da query de MÉDIA (lista todos os vendedores, independe de pedido).
+      // No modo "apenas atualizar" republicamos mesmo sem pedido hoje — é o que destrava a lista de
+      // RCAs/gerências de manhã ou em dia sem pedido (o motivo de o operador clicar em Atualizar).
+      if (apenasAtualizar) {
+        await publicarMedias(envio.slug, medias);
+        await publicarMediasRca(envio.slug, mediasGerRca);
+        addLog("ok", `RCAs/médias atualizados da base, sem pedido no dia (${envio.nome})`);
+        return;
+      }
       addLog("warn", `Nenhum pedido encontrado hoje — envio cancelado (${envio.nome})`);
       return;
     }
     addLog("ok", `${rows.length} linhas retornadas do banco (${envio.nome})`);
 
-    // Painel completo COM separação das gerências cross-estado (GV KA MICHEL):
+    // Painel completo COM separação das gerências cross-estado (GV KEY ACCOUNT):
     // no painel SC ficam só os RCAs SC, no RS só os RS. Mesmo helper do envio/teste
     // por destinatário. O recorte por área (Michel) segue combinado SC+RS à parte.
-    const { rowsPainel, mediasPainel } = montarPainelCompleto(envio, rows, medias, mediasGerRca);
-    await publicarMedias(envio.slug, mediasPainel);
+    const { rowsPainel, mediasPainel, mediasGerencias } = montarPainelCompleto(envio, rows, medias, mediasGerRca);
+    await publicarMedias(envio.slug, mediasGerencias);
     // Publica os RCAs por área (fonte dos checkboxes de "RCAs por área" no portal).
     await publicarMediasRca(envio.slug, mediasGerRca);
 
@@ -869,6 +916,8 @@ async function buscarEEnviarPorEnvio(envio) {
         }
         previews.push({ sig, label: areas.join(" · "), base64: lerBase64(imgPath) });
       }
+      // No modo "apenas atualizar" não enviamos nada — só geramos as imagens p/ os previews.
+      if (apenasAtualizar) continue;
       for (const dest of destinos) {
         const ok = await enviarParaDestino(dest, imgPath, envio);
         algumEnvio = algumEnvio || ok;
@@ -880,7 +929,9 @@ async function buscarEEnviarPorEnvio(envio) {
     // Publica todos os previews (painel completo + cada recorte) no portal.
     await publicarPreviews(envio.slug, previews);
 
-    if (algumEnvio) {
+    if (apenasAtualizar) {
+      addLog("ok", `Dados atualizados da base, sem envio (${envio.nome})`);
+    } else if (algumEnvio) {
       ultimoEnvio = new Date().toISOString();
       heartbeat(); // reporta ultimoEnvio imediatamente
     }
@@ -910,7 +961,7 @@ async function softRestart() {
   // Limpa cache de queries (força releitura dos .sql na próxima execução)
   Object.keys(_queryCache).forEach((k) => delete _queryCache[k]);
   // Destrói o cliente WhatsApp
-  try { await clienteWA.destroy(); } catch {}
+  try { await clienteWA.destruir(); } catch {}
   clienteWA = null;
   // Aguarda e reinicializa
   addLog("info", "Soft-restart: WhatsApp destruido, reinicializando em 5s...");
@@ -921,7 +972,9 @@ async function softRestart() {
 
 // ── Sessão / recuperação ──────────────────────────────────────────────────────────────────────
 const CLIENT_ID = "opendesk-painel";
-const SESSION_DIR = path.join(__dirname, ".wwebjs_auth");
+/* `.wpp_auth` é a pasta em que a sessão já vive em produção desde a troca de biblioteca
+   (24/09/2026) — mudar o nome aqui obrigaria a parear o QR de novo. */
+const SESSION_DIR = path.join(__dirname, ".wpp_auth");
 
 /** Apaga a sessão local (força novo QR). Com retry: o Chrome pode demorar a soltar o lock. */
 async function removerSessao() {
@@ -938,13 +991,46 @@ async function removerSessao() {
   return false;
 }
 
-/** Remove só os locks órfãos do Chrome (preserva a sessão). */
+/**
+ * Encerra o Chrome órfão que ficou segurando ESTE perfil.
+ *
+ * O `limparLockChrome` abaixo apaga os arquivos de lock, e isso NÃO basta quando
+ * sobrou processo vivo: o Chrome recusa abrir o mesmo `userDataDir` duas vezes, o
+ * `initialize` falha, o laço de 20s reinicia para sempre e o bot fica fora do ar até
+ * alguém entrar na VM. Foi o que aconteceu em 24/09/2026, por horas.
+ *
+ * ⚠️ O filtro é o **caminho do perfil**, nunca "chrome": na mesma VM roda o Chrome do
+ * `monitor-wa-gateway`, e um `pkill -f chrome` seco derrubaria os alertas do Monitor
+ * junto. Só Linux — na VM é onde o bot roda, e o `pkill` não existe no Windows.
+ */
+function matarChromeOrfao() {
+  if (process.platform !== "linux") return false;
+  try {
+    /* Filtra pela PASTA DO BOT: é específica o bastante para não alcançar o Chrome do
+       wa-gateway, que roda na mesma VM e manda os alertas do Monitor.
+       `pkill` sai com 1 quando não casa ninguém, e aí o execSync lança: sem órfão. */
+    execSync(`pkill -f "user-data-dir=${__dirname}"`, { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remove só os locks órfãos do Chrome (preserva a sessão).
+ *
+ * Varre as subpastas em vez de mirar um nome fixo: o perfil fica em `<pasta>/<clientId>`,
+ * e um nome errado deixaria o lock no lugar — o sintoma seria o laço de "browser is
+ * already running".
+ */
 function limparLockChrome() {
   try {
-    const dir = path.join(SESSION_DIR, `session-${CLIENT_ID}`);
-    for (const f of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
-      const p = path.join(dir, f);
-      if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+    if (!fs.existsSync(SESSION_DIR)) return;
+    for (const sub of fs.readdirSync(SESSION_DIR)) {
+      for (const f of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
+        const p = path.join(SESSION_DIR, sub, f);
+        if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+      }
     }
   } catch {}
 }
@@ -957,7 +1043,7 @@ function limparLockChrome() {
 async function reiniciarLimpo() {
   connPhase = "reconectando";
   await api("qr", { dataUrl: null }).catch(() => {});
-  try { await clienteWA.destroy(); } catch {}
+  try { await clienteWA.destruir(); } catch {}
   await new Promise((r) => setTimeout(r, 3000)); // deixa o Chrome soltar o lock
   await removerSessao();
   setTimeout(iniciarWhatsApp, 3000);
@@ -976,7 +1062,7 @@ async function desconectarWhatsapp() {
   } catch (e) {
     addLog("warn", "logout() falhou (talvez ja desconectado): " + (e && e.message ? e.message : e));
   }
-  try { await clienteWA.destroy(); } catch {}
+  try { await clienteWA.destruir(); } catch {}
   await new Promise((r) => setTimeout(r, 3000)); // deixa o Chrome soltar o lock
   await removerSessao();
   addLog("ok", "Conta desconectada — escaneie o novo QR pelo portal");
@@ -985,99 +1071,110 @@ async function desconectarWhatsapp() {
 
 // ── Inicializa o cliente WhatsApp ─────────────────────────────────────────────
 function criarCliente() {
-  const puppeteer = {
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
-    protocolTimeout: 120000,
-  };
-  if (process.env.CHROME_PATH) puppeteer.executablePath = process.env.CHROME_PATH;
-
-  const waVersion = process.env.WA_WEB_VERSION;
-  const webVersionCache = waVersion
-    ? {
-        type: "remote",
-        remotePath: `https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/${waVersion}.html`,
+  /* Os detalhes da biblioteca moram em `whatsappCliente.js`. Aqui ficam só as REAÇÕES
+     do bot a cada momento — publicar o QR no portal, agendar os envios, reiniciar limpo. */
+  const eventos = {
+    onQr: async (qr) => {
+      connPhase = "aguardando_qr";
+      console.log("\n📱 Escaneie o QR Code (ou use o portal):\n");
+      qrcodeTerminal.generate(qr, { small: true });
+      try {
+        const dataUrl = await QRCode.toDataURL(qr);
+        await api("qr", { dataUrl, ts: new Date().toISOString() });
+      } catch (e) {
+        console.error("  [qr] falha ao publicar:", e.message);
       }
-    : undefined;
+      heartbeat();
+    },
 
-  const cliente = new Client({
-    authStrategy: new LocalAuth({ clientId: CLIENT_ID }),
-    puppeteer,
-    ...(webVersionCache ? { webVersionCache } : {}),
-  });
+    onAutenticado: () => {
+      addLog("ok", "WhatsApp autenticado — sessao salva");
+      api("qr", { dataUrl: null }).catch(() => {}); // limpa o QR no portal
+    },
 
-  cliente.on("qr", async (qr) => {
-    connPhase = "aguardando_qr";
-    console.log("\n📱 Escaneie o QR Code (ou use o portal):\n");
-    qrcodeTerminal.generate(qr, { small: true });
-    try {
-      const dataUrl = await QRCode.toDataURL(qr);
-      await api("qr", { dataUrl, ts: new Date().toISOString() });
-    } catch (e) {
-      console.error("  [qr] falha ao publicar:", e.message);
-    }
-    heartbeat();
-  });
+    onPronto: async () => {
+      connPhase = "rodando";
+      console.log("\n✅ Cliente pronto!");
+      const nomes = envios.map((e) => e.nome).join(", ") || "(nenhum envio habilitado)";
+      addLog("ok", `Bot conectado (versao: ${BOT_VERSION}, lib: ${clienteWA.nome}) — envios: ${nomes}`);
+      agendarMaster();
+      heartbeat();
+      publicarGruposWa(); // publica a lista de grupos p/ o dropdown do portal
 
-  cliente.on("authenticated", () => {
-    addLog("ok", "WhatsApp autenticado — sessao salva");
-    api("qr", { dataUrl: null }).catch(() => {}); // limpa o QR no portal
-  });
+      // Drena as filas pendentes (que chegaram enquanto o WhatsApp não estava pronto)
+      if (filaEnviosForcados.length > 0) {
+        addLog("info", `WhatsApp pronto — drenando ${filaEnviosForcados.length} envio(s) pendente(s)`);
+        setTimeout(drenarFila, 2000);
+      }
+      if (filaDestinos.length > 0) {
+        setTimeout(drenarDestinos, 3000);
+      }
+    },
 
-  cliente.on("auth_failure", (msg) => {
-    addLog("erro", `Falha de autenticacao: ${msg}`);
-    process.exit(1);
-  });
+    onDesconectado: async (reason) => {
+      const motivo = String(reason || "");
+      heartbeat();
+      if (/LOGOUT|UNPAIRED|CONFLICT/i.test(motivo)) {
+        addLog("warn", `Sessao encerrada no WhatsApp (${motivo}) — gerando novo QR pelo portal`);
+        await reiniciarLimpo();
+      } else {
+        connPhase = "reconectando";
+        addLog("warn", `Desconectado: ${motivo} — reconectando em 15s`);
+        try { await clienteWA.destruir(); } catch {}
+        setTimeout(iniciarWhatsApp, 15000);
+      }
+    },
+  };
 
-  cliente.on("ready", async () => {
-    connPhase = "rodando";
-    console.log("\n✅ Cliente pronto!");
-    const nomes = envios.map((e) => e.nome).join(", ") || "(nenhum envio habilitado)";
-    addLog("ok", `Bot conectado (versao: ${BOT_VERSION}) — envios: ${nomes}`);
-    agendarMaster();
-    heartbeat();
-    publicarGruposWa(); // publica a lista de grupos p/ o dropdown do portal
-
-    // Drena as filas pendentes (que chegaram enquanto o WhatsApp não estava pronto)
-    if (filaEnviosForcados.length > 0) {
-      addLog("info", `WhatsApp pronto — drenando ${filaEnviosForcados.length} envio(s) pendente(s)`);
-      setTimeout(drenarFila, 2000);
-    }
-    if (filaDestinos.length > 0) {
-      setTimeout(drenarDestinos, 3000);
-    }
-  });
-
-  cliente.on("disconnected", async (reason) => {
-    const motivo = String(reason || "");
-    heartbeat();
-    if (/LOGOUT|UNPAIRED|CONFLICT/i.test(motivo)) {
-      addLog("warn", `Sessao encerrada no WhatsApp (${motivo}) — gerando novo QR pelo portal`);
-      await reiniciarLimpo();
-    } else {
-      connPhase = "reconectando";
-      addLog("warn", `Desconectado: ${motivo} — reconectando em 15s`);
-      try { await clienteWA.destroy(); } catch {}
-      setTimeout(iniciarWhatsApp, 15000);
-    }
-  });
-
-  return cliente;
+  return criarClienteWa({ clientId: CLIENT_ID, sessionDir: SESSION_DIR, eventos });
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
+
+/**
+ * Falhas seguidas de inicialização.
+ *
+ * ⚠️ Nem toda sujeira de perfil se anuncia como lock. Um chromium morto a SIGKILL deixa
+ * o perfil pela metade e o sintoma vem como **tempo esgotado ao injetar** ("Waiting
+ * failed: 30000ms exceeded") — mensagem que não casa com nenhum padrão de lock, então a
+ * limpeza nunca rodava e o bot girava a cada 20s para sempre. Depois de algumas
+ * tentativas, limpar é o certo, seja qual for a mensagem.
+ */
+let falhasSeguidas = 0;
+const FALHAS_ATE_LIMPAR = 3;
+
 function iniciarWhatsApp() {
   clienteWA = criarCliente();
-  clienteWA.initialize().catch(async (err) => {
-    connPhase = "reconectando";
-    addLog("erro", `Falha ao inicializar o WhatsApp: ${err.message} — nova tentativa em 20s`);
-    heartbeat();
-    try { await clienteWA.destroy(); } catch {}
-    if (/already running|SingletonLock/i.test(err.message || "")) {
-      limparLockChrome();
-    }
-    setTimeout(iniciarWhatsApp, 20000);
-  });
+  Promise.resolve(clienteWA.iniciar())
+    .then(() => {
+      falhasSeguidas = 0;
+    })
+    .catch(async (err) => {
+      connPhase = "reconectando";
+      falhasSeguidas++;
+      addLog("erro", `Falha ao inicializar o WhatsApp: ${err.message} — nova tentativa em 20s`);
+      heartbeat();
+      try { await clienteWA.destruir(); } catch {}
+      /* ⚠️ Mata o Chrome do perfil em TODA falha, não só depois de algumas. Quando a
+         inicialização da wppconnect falha (ex.: "Waiting failed: 30000ms"), ela não devolve
+         o cliente — o `destruir()` acima não tem o que fechar e o navegador fica vivo
+         segurando o perfil. Visto em 28/09/2026: cada tentativa alternava "Waiting failed"
+         com "browser is already running", porque a seguinte batia no órfão da anterior. */
+      if (matarChromeOrfao()) {
+        addLog("warn", "Chrome orfao segurando o perfil foi encerrado — tentando de novo");
+        await new Promise((r) => setTimeout(r, 3000)); // deixa o perfil ser solto
+      }
+      const ehLock = /already running|SingletonLock/i.test(err.message || "");
+      if (ehLock || falhasSeguidas >= FALHAS_ATE_LIMPAR) {
+        /* Locks só DEPOIS de matar: com o processo vivo, apagar o arquivo não libera
+           nada e a próxima tentativa bate no mesmo muro. */
+        limparLockChrome();
+        if (!ehLock) {
+          addLog("warn", `${falhasSeguidas} falhas seguidas — perfil limpo antes da proxima tentativa`);
+        }
+      }
+      setTimeout(iniciarWhatsApp, 20000);
+    });
 }
 
 async function main() {
@@ -1101,6 +1198,14 @@ async function main() {
   // Heartbeat recorrente (reporta status + recebe config/comandos).
   setInterval(heartbeat, HEARTBEAT_MS);
 
+  /* Na subida não existe Chrome legítimo deste perfil (um bot por pasta): o que houver é
+     sobra do processo anterior (restart pelo portal, queda) e faria a 1ª tentativa bater
+     em "browser is already running". */
+  if (matarChromeOrfao()) {
+    addLog("warn", "Chrome da execucao anterior encerrado antes de subir o WhatsApp");
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  limparLockChrome();
   iniciarWhatsApp();
 }
 
@@ -1109,5 +1214,36 @@ process.on("unhandledRejection", (reason) => {
   const msg = reason && reason.message ? reason.message : String(reason);
   console.error("  [unhandledRejection]", msg);
 });
+
+/**
+ * Desligar FECHANDO o navegador.
+ *
+ * ⚠️ Sem isto o processo não sai quando o systemd pede: o Chrome que o bot abriu segura
+ * o event loop, o `systemctl restart` espera o tempo de parada inteiro e resolve com
+ * **SIGKILL** — no node e no chromium juntos. Chromium morto à força deixa o perfil pela
+ * metade, e a instância seguinte falha ao injetar (`wapi.js failed`, "Waiting failed:
+ * 30000ms exceeded"), entrando em laço. Medido em 24/09/2026: o restart demorou o
+ * timeout inteiro (`Failed with result 'timeout'`) e derrubou o bot em seguida.
+ *
+ * Um reinício limpo é pré-requisito de um serviço com `Restart=always`: se parar mal,
+ * toda volta nasce estragada.
+ */
+let desligando = false;
+async function desligar(sinal) {
+  if (desligando) return;
+  desligando = true;
+  console.log(`\n→ ${sinal} recebido — fechando o WhatsApp antes de sair...`);
+  try {
+    if (clienteWA) await clienteWA.destruir();
+  } catch (e) {
+    console.error("  [desligar] falha ao fechar o navegador:", e && e.message);
+  }
+  process.exit(0);
+}
+for (const sinal of ["SIGTERM", "SIGINT"]) {
+  process.on(sinal, () => {
+    desligar(sinal);
+  });
+}
 
 main();

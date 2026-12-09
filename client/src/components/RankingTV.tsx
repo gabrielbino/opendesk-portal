@@ -91,6 +91,12 @@ type RankingTVProps<T> = {
   ultimaAtualizacaoMs: number | null;
   refetch: () => void;
   syncSlots?: SyncSlot[];
+  /**
+   * Painel AO VIVO (ex.: Pedidos por Layout): atualiza a cada `intervaloMs` em vez de seguir os
+   * horários de sync (`syncSlots`, que são da carga de estoque). "Próxima" passa a ser a última
+   * atualização + o intervalo.
+   */
+  intervaloMs?: number;
   legend?: ReactNode;
   emptyMessage?: string;
   /** Modo embutido (dentro do player /monitor): esconde a barra de controles/navegação. */
@@ -101,6 +107,10 @@ type RankingTVProps<T> = {
   extraQuery?: Record<string, string>;
   /** Bloco de KPIs no centro do cabeçalho (ex.: Valor imobilizado + evolução semanal). */
   headerStats?: ReactNode;
+  /** Coluna lateral à esquerda do ranking (~30% da largura), ex.: resumo por estado. */
+  aside?: ReactNode;
+  /** Rótulos das colunas acima da lista (mesmo recuo das linhas), ex.: "Layout · Pedidos · Valor". */
+  cabecalho?: (sizing: RankingSizing) => ReactNode;
 };
 
 function RankingTV<T>({
@@ -120,12 +130,15 @@ function RankingTV<T>({
   ultimaAtualizacaoMs,
   refetch,
   syncSlots = DEFAULT_SYNC_SLOTS,
+  intervaloMs,
   legend,
   emptyMessage = "Sem dados",
   embedded = false,
   extraControls,
   extraQuery,
   headerStats,
+  aside,
+  cabecalho,
 }: RankingTVProps<T>) {
   const [, setLocation] = useLocation();
 
@@ -143,6 +156,10 @@ function RankingTV<T>({
   const slotsRef = useRef(syncSlots);
   slotsRef.current = syncSlots;
   useEffect(() => {
+    if (intervaloMs) {
+      const id = setInterval(() => refetchRef.current(), intervaloMs);
+      return () => clearInterval(id);
+    }
     let timer: ReturnType<typeof setTimeout>;
     const agendar = () => {
       const alvo = proximoSync(new Date(), slotsRef.current).getTime() + BUFFER_MS;
@@ -153,7 +170,7 @@ function RankingTV<T>({
     };
     agendar();
     return () => clearTimeout(timer);
-  }, []);
+  }, [intervaloMs]);
 
   // Rotação automática entre regiões.
   useEffect(() => {
@@ -186,10 +203,14 @@ function RankingTV<T>({
     };
   }, []);
 
-  const proxima = proximoSync(new Date(), syncSlots);
+  const proxima = intervaloMs
+    ? new Date((ultimaAtualizacaoMs ?? Date.now()) + intervaloMs)
+    : proximoSync(new Date(), syncSlots);
 
   // Dimensionamento para caber tudo sem scroll (fontes proporcionais à altura da linha).
-  const n = Math.max(rows.length, 1);
+  /* Altura (e fonte) por VAGA do Top, não pelas linhas que vieram: com 4 de 10, as linhas esticavam
+     para a tela toda e as fontes estouravam as colunas. As vagas que faltam viram espaço vazio. */
+  const n = Math.max(rows.length, top, 1);
   const gapVh = n > 12 ? 0.6 : 1;
   const listVh = 80;
   const rowVh = (listVh - (n - 1) * gapVh) / n;
@@ -249,7 +270,13 @@ function RankingTV<T>({
             <p className="font-medium text-slate-200" style={{ fontSize: "clamp(13px, min(2.3vh, 4.4vw), 44px)" }}>{subtitle}</p>
           </div>
           {headerStats && <div className="min-w-0 shrink-0">{headerStats}</div>}
-          <div className="flex flex-col items-end gap-2">
+          {/* Legenda e "Atualizado · Próxima" numa linha só (quebra só se a tela for estreita). */}
+          <div className="flex flex-wrap items-center justify-end gap-x-[2vw] gap-y-1">
+            {legend && (
+              <div className="flex items-center gap-4 font-medium text-slate-200" style={{ fontSize: "clamp(13px, 1.9vh, 34px)" }}>
+                {legend}
+              </div>
+            )}
             <div className="flex items-center gap-2 text-slate-300" style={{ fontSize: "clamp(12px, 1.6vh, 28px)" }}>
               <RefreshCw className={cn("h-[1.1em] w-[1.1em]", isFetching && "animate-spin")} />
               <span>
@@ -258,23 +285,37 @@ function RankingTV<T>({
                 Próxima {fmtHora(proxima.getTime())}
               </span>
             </div>
-            {legend && (
-              <div className="flex items-center gap-4 font-medium text-slate-200" style={{ fontSize: "clamp(13px, 1.9vh, 34px)" }}>
-                {legend}
-              </div>
-            )}
           </div>
         </div>
       </header>
 
-      {/* Lista do ranking */}
-      <main className="flex min-h-0 flex-1 flex-col px-6 pb-[2vh] sm:px-12" style={{ gap: `${gapVh}vh` }}>
+      {/* Lista do ranking — com `aside`, a coluna lateral vem à esquerda (empilha em tela estreita). */}
+      <main className="flex min-h-0 flex-1 flex-col px-6 pb-[2vh] sm:px-12" style={{ gap: aside ? "0.6vh" : `${gapVh}vh` }}>
+        {/* Cabeçalho das colunas: faixa ACIMA das duas colunas (com um vão do tamanho da lateral), para
+            a lateral e a lista começarem e terminarem na mesma altura; mesmo recuo das linhas, para os
+            rótulos caírem em cima das colunas que o painel desenha. */}
+        {cabecalho && !isLoading && rows.length > 0 && (
+          <div className="flex shrink-0 gap-[1.5vw]">
+            {aside && <div className="hidden shrink-0 md:block md:w-[30%]" aria-hidden />}
+            <div
+              className="flex min-w-0 flex-1 items-center gap-[1.5vw] px-4 font-medium uppercase tracking-wide text-slate-400 sm:px-8"
+              style={{ fontSize: sizing.fsSub }}
+            >
+              <div className="aspect-square h-[1.7em] shrink-0" style={{ fontSize: sizing.fsRank }} aria-hidden />
+              {cabecalho(sizing)}
+            </div>
+          </div>
+        )}
+        <div className={cn(aside ? "flex min-h-0 flex-1 flex-col gap-[1.5vh] md:flex-row md:gap-[1.5vw]" : "contents")}>
+        {aside && <aside className="flex shrink-0 flex-col gap-[1.2vh] md:w-[30%]">{aside}</aside>}
+        <div className={cn("flex min-h-0 flex-1 flex-col", !aside && "contents")} style={aside ? { gap: `${gapVh}vh` } : undefined}>
         {isLoading ? (
           <div className="flex flex-1 items-center justify-center text-2xl text-slate-500">Carregando…</div>
         ) : rows.length === 0 ? (
           <div className="flex flex-1 items-center justify-center text-3xl font-bold text-emerald-400">{emptyMessage}</div>
         ) : (
-          rows.map((row, idx) => {
+          <>
+          {rows.map((row, idx) => {
             const accent = rowAccent?.(row, idx) ?? {};
             const critico = accent.critico ?? idx === 0;
             return (
@@ -298,8 +339,14 @@ function RankingTV<T>({
                 {renderRowContent(row, idx, sizing)}
               </div>
             );
-          })
+          })}
+          {Array.from({ length: Math.max(0, top - rows.length) }).map((_, i) => (
+            <div key={`vaga-${i}`} className="min-h-0 flex-1" aria-hidden />
+          ))}
+          </>
         )}
+        </div>
+        </div>
       </main>
     </div>
   );

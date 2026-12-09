@@ -60,15 +60,20 @@
 ═══════════════════════════════════════════════════════ */
 
 :root {
-  /* ── Brand ── */
-  --brand:            oklch(0.52 0.19 258);   /* #1D6FD8 corporate blue */
-  --brand-light:      oklch(0.72 0.12 250);   /* #6BA4E8 light blue */
-  --brand-dark:       oklch(0.35 0.18 260);   /* #1A3F7A dark blue */
+  /* ── Brand ──
+     Cores EXTRAÍDAS da assinatura oficial (client/public/logo-opendesk-dashboard.svg): amostrando os
+     pixels, 70% são o navy #304296 (texto "OPENDESK" + parte escura do losango) e 28% o azul-aço
+     #60A4BE (parte clara do losango). O azul anterior (#1D6FD8) era bem mais claro e saturado
+     (chroma 0,19 × 0,139) — daí a interface não "casar" com a logo.
+     👉 Se o marketing enviar os HEX oficiais do manual, troque AQUI: o portal inteiro acompanha. */
+  --brand:            oklch(0.415 0.139 270); /* #304296 navy da marca */
+  --brand-light:      oklch(0.684 0.079 225); /* #60A4BE azul-aço da marca */
+  --brand-dark:       oklch(0.330 0.120 270); /* navy mais fundo (gradientes/hover) */
   --brand-foreground: oklch(1 0 0);           /* white */
 
-  /* ── Primary: corporate blue ── */
-  --primary:            oklch(0.52 0.19 258); /* #1D6FD8 */
-  --primary-foreground: oklch(1 0 0);         /* white */
+  /* ── Primary = a cor da marca (botões, foco, links) ── */
+  --primary:            oklch(0.415 0.139 270); /* #304296 — contraste 8,9:1 com branco */
+  --primary-foreground: oklch(1 0 0);           /* white */
 
   /* ── Sidebar: deep blue with white text ── */
   --sidebar:                    oklch(0.35 0.18 260);  /* #1A3F7A deep blue */
@@ -113,7 +118,7 @@
 
   --border: oklch(0.87 0.018 250);   /* #D0DFF5 light blue border */
   --input:  oklch(0.93 0.015 250);   /* light blue input bg */
-  --ring:   oklch(0.52 0.19 258);    /* primary blue ring */
+  --ring:   oklch(0.415 0.139 270);  /* anel de foco = cor da marca */
 
   --surface:            oklch(0.97 0.008 250);
   --surface-raised:     oklch(1 0 0);
@@ -421,24 +426,21 @@
     .btn-icon-sm {
       min-height: 32px !important;
     }
-    /* Exception: Radix checkbox/radio são controles pequenos (renderizam como <button>).
-       Sem isto, o min-height de 44px os estica em uma "pílula" vertical no mobile.
-       A área de toque deve vir do rótulo/célula ao redor, não do controle. */
+    /* Exception: Radix checkbox/radio/switch são controles pequenos (renderizam como <button>).
+       Sem isto, o min-height de 44px os estica em uma "pílula" vertical no mobile (o switch
+       virava um oval em pé). A área de toque deve vir do rótulo/linha ao redor, não do controle. */
     [data-slot="checkbox"],
-    [data-slot="radio-group-item"] {
+    [data-slot="radio-group-item"],
+    [data-slot="switch"] {
       min-height: 0;
     }
   }
 
-  /* ── Mobile-safe modal ── */
-  @media (max-width: 640px) {
-    [role="dialog"] {
-      padding: 1rem !important;
-      margin: 0.5rem !important;
-      max-height: calc(100dvh - 1rem) !important;
-      overflow-y: auto !important;
-    }
-  }
+  /* Modal no mobile: quem decide é a base `components/ui/dialog.tsx` (mobile-first por padrão).
+     Havia aqui um `[role="dialog"] { padding; margin; overflow-y: auto }` com `!important` que
+     passava por cima dela: devolvia o padding às modais com `padded={false}` (cabeçalho e rodapé
+     descolados da borda), deslocava a modal centralizada com a margem e fazia a modal INTEIRA rolar,
+     brigando com o corpo rolável. Trava em server/uiConvencoes.test.ts. */
 
   /* ── Large screen optimizations (1920px+) ── */
   @media (min-width: 1920px) {
@@ -527,4 +529,102 @@
 
   /* ── Focus visible ── */
   .focus-ring { @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background; }
+}
+
+/* ─── Destaque de coluna nas tabelas (nov/2026) ───────────────────────────────────────────────
+   `data-destaque="<cor>"` vem do `propsDaColuna` do `useLarguraColunas` (cores em
+   `CORES_DESTAQUE`, shared/tabelaColunas.ts). A tinta é uma camada de `background-image` POR CIMA
+   do fundo da célula, não um `background-color`: assim ela se soma à zebra, à linha marcada, à
+   célula editada do Mapa e às cores SC/RS, em vez de apagá-las. `!important` porque várias tabelas
+   pintam o fundo inline (`style={{ background }}`), e o atalho `background` zeraria a camada. */
+[data-destaque="amarelo"] { --destaque-tinta: rgb(250 204 21 / 0.2); --destaque-barra: #facc15; }
+[data-destaque="laranja"] { --destaque-tinta: rgb(251 146 60 / 0.18); --destaque-barra: #fb923c; }
+[data-destaque="rosa"] { --destaque-tinta: rgb(244 114 182 / 0.16); --destaque-barra: #f472b6; }
+[data-destaque="lima"] { --destaque-tinta: rgb(163 230 53 / 0.2); --destaque-barra: #a3e635; }
+td[data-destaque] {
+  background-image: linear-gradient(var(--destaque-tinta), var(--destaque-tinta)) !important;
+}
+/* No cabeçalho escuro a tinta não aparece: vai uma barra de 3px na base, na cor cheia. */
+th[data-destaque] {
+  background-image: linear-gradient(to top, var(--destaque-barra) 3px, transparent 3px) !important;
+}
+
+/* ─── Botão com neon do banner do Portal do Cliente (nov/2026) ───────────────────────────────
+   O "Comprar agora" do `BannerPortal` é código por cima da arte, não pixel da imagem. Todas as
+   medidas são em `em`: quem posiciona define só a fonte (em `cqw`, proporcional à largura do
+   banner) e o botão inteiro cresce junto com a arte. É o mesmo CSS do canvas da proposta. Uma luz
+   gira sem parar no contorno (anel com `conic-gradient`, recortado por máscara; 0° e 360° são o
+   mesmo quadro, então a volta emenda na seguinte sem pausa) e o halo pulsa no mesmo ritmo. Quem pediu menos
+   movimento no sistema vê o botão parado. */
+@property --botao-neon-giro {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+.botao-neon {
+  --botao-neon-base: inset 0 0.06em 0 rgb(255 255 255 / 0.55), inset 0 -0.09em 0 rgb(8 90 104 / 0.35),
+    0 0.56em 0.94em -0.31em rgb(16 136 154 / 0.65);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.75em;
+  padding: 0 1.5em;
+  border-radius: 999px;
+  font-family: "Montserrat", "Poppins", system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.006em;
+  line-height: 1;
+  color: #fff;
+  white-space: nowrap;
+  background: linear-gradient(180deg, #3ccbdc 0%, #1aa6b9 46%, #10889a 100%);
+  text-shadow: 0 0.03em 0.06em rgb(8 70 82 / 0.45);
+  box-shadow: var(--botao-neon-base), 0 0 0 0.19em rgb(31 181 201 / 0.14), 0 0 0 0 rgb(31 181 201 / 0);
+  animation: botao-neon-halo 3.6s ease-in-out infinite;
+  transition: filter 0.25s ease-out, translate 0.25s ease-out;
+}
+.botao-neon::before,
+.botao-neon::after {
+  content: "";
+  position: absolute;
+  inset: -0.25em;
+  border-radius: inherit;
+  padding: 0.13em;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--botao-neon-giro),
+    rgb(31 181 201 / 0) 0deg 190deg,
+    rgb(31 181 201 / 0.6) 245deg,
+    #5fd6e4 292deg,
+    #fff 324deg,
+    #c8f8fd 338deg,
+    #1fb5c9 350deg,
+    rgb(31 181 201 / 0) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: botao-neon-giro 3.6s linear infinite;
+}
+.botao-neon::after {
+  inset: -0.36em;
+  padding: 0.24em;
+  filter: blur(0.28em);
+}
+@keyframes botao-neon-giro {
+  to { --botao-neon-giro: 360deg; }
+}
+@keyframes botao-neon-halo {
+  0%, 100% {
+    box-shadow: var(--botao-neon-base), 0 0 0 0.19em rgb(31 181 201 / 0.14), 0 0 0 0 rgb(31 181 201 / 0);
+  }
+  40% {
+    box-shadow: var(--botao-neon-base), 0 0 0 0.19em rgb(31 181 201 / 0.3), 0 0 1.2em 0.25em rgb(31 181 201 / 0.5);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .botao-neon { animation: none; transition: none; }
+  .botao-neon::before,
+  .botao-neon::after { animation: none; opacity: 0; }
 }

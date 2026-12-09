@@ -14,7 +14,6 @@ describe("Projects API", () => {
       loginMethod: "internal",
       role: "user",
       sector: "TI",
-      approvalStatus: "approved",
       createdAt: Date.now(),
       lastSignInAt: null,
     });

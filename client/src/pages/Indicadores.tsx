@@ -1,4 +1,4 @@
-import { LayoutDashboard, ShoppingCart, PieChart, FolderClock } from 'lucide-react';
+import { LayoutDashboard, ShoppingCart, PieChart, FolderClock, Network } from 'lucide-react';
 import ModuleHub from '@/components/templates/ModuleHub';
 import type { SubmoduleConfig } from '@/components/templates/ModuleHub';
 
@@ -20,6 +20,15 @@ const submodules: SubmoduleConfig[] = [
     icon: <FolderClock size={24} />,
     path: '/indicadores/monitor-pedidos',
     color: 'from-emerald-500 to-emerald-600',
+  },
+  {
+    id: 'indicadores-layouts-integracao',
+    permissionKey: 'INDICADORES_LAYOUTS_INTEGRACAO',
+    name: 'Layouts Integração',
+    description: 'Última atualização e contagem para a próxima, por layout',
+    icon: <Network size={24} />,
+    path: '/indicadores/layouts-integracao',
+    color: 'from-cyan-500 to-cyan-600',
   },
   {
     id: 'indicadores-visoes-bi',

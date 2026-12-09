@@ -401,6 +401,12 @@ async function main() {
         coluna: "ultimaPastaMtime",
         ddl: "ADD COLUMN `ultimaPastaMtime` TIMESTAMP NULL DEFAULT NULL AFTER `ultimaVarreduraEm`",
       },
+      // monarq_config: observações livres da integração (ex.: a que layout pertence) — out/2026.
+      {
+        tabela: "monarq_config",
+        coluna: "observacoes",
+        ddl: "ADD COLUMN `observacoes` TEXT NULL AFTER `nome`",
+      },
     ];
 
     // Tabelas adicionais (CREATE IF NOT EXISTS — idempotente).

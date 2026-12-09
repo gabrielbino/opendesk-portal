@@ -57,8 +57,19 @@ export interface KpiCardProps {
   deltaInvert?: boolean;
   /** Rótulo curto ao lado da variação (ex.: "vs. ontem"). */
   deltaLabel?: string;
+  /**
+   * Unidade do `delta`: `"%"` (variação percentual, padrão) ou `"p.p."` (pontos percentuais —
+   * para quando o KPI comparado já É uma taxa: 89% → 92% é "+3 p.p.", não "+3,4%").
+   */
+  deltaUnidade?: "%" | "p.p.";
   /** Série da sparkline (tendência). Precisa de ≥2 pontos para desenhar; senão traço neutro. */
   sparkline?: number[];
+  /**
+   * Linha de rodapé livre, na MESMA posição e espaçamento da linha de tendência — para o card que
+   * não tem série histórica ficar no mesmo desenho dos vizinhos que têm (ex.: "Layout destaque").
+   * Ignorada quando há `delta`/`sparkline` (a tendência ocupa esse lugar).
+   */
+  rodape?: ReactNode;
 }
 
 export type KpiTone = "default" | "danger" | "warning" | "success";
@@ -106,7 +117,9 @@ export default function KpiCard({
   delta,
   deltaInvert = false,
   deltaLabel,
+  deltaUnidade = "%",
   sparkline,
+  rodape,
 }: KpiCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
@@ -275,7 +288,8 @@ export default function KpiCard({
               ) : (
                 <>
                   {delta > 0 ? <ArrowUpRight className="h-3.5 w-3.5" /> : delta < 0 ? <ArrowDownRight className="h-3.5 w-3.5" /> : null}
-                  {Math.abs(delta).toFixed(1).replace('.', ',')}%
+                  {Math.abs(delta).toFixed(1).replace('.', ',')}
+                  {deltaUnidade === '%' ? '%' : ' p.p.'}
                   {deltaLabel && <span className="ml-1 font-normal text-muted-foreground">{deltaLabel}</span>}
                 </>
               )}
@@ -284,6 +298,9 @@ export default function KpiCard({
           </div>
         );
       })()}
+      {rodape && delta === undefined && !(sparkline && sparkline.length > 0) && (
+        <div className="mt-2 flex items-center justify-between gap-2">{rodape}</div>
+      )}
 
       {/* Drill-down Content */}
       <AnimatePresence>

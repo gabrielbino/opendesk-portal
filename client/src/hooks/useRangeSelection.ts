@@ -10,13 +10,28 @@ import { useCallback, useMemo, useState } from "react";
  * Uso típico:
  *   const sel = useRangeSelection(linhasVisiveis.map((r) => r.id));
  *   // header:  <Checkbox checked={sel.todasSelecionadas} indeterminate={sel.algumaSelecionada} onClick={sel.toggleAll} />
- *   // linha:   <button onClick={(e) => sel.toggle(row.id, e.shiftKey)}><Checkbox checked={sel.isSelected(row.id)} className="pointer-events-none" /></button>
+ *   // linha:   <button onMouseDown={semSelecaoDeTexto} onClick={(e) => sel.toggle(row.id, e.shiftKey)}><Checkbox checked={sel.isSelected(row.id)} className="pointer-events-none" /></button>
  *   // ações:   sel.selecionados (Set), sel.selectedCount, sel.clear()
  *
  * Importante (Shift+clique): o checkbox interno deve ter `pointer-events-none` e o clique
  * é capturado por um wrapper (botão/label) que repassa `e.shiftKey` — assim conseguimos ler
  * a tecla Shift (o onCheckedChange do checkbox não expõe o evento).
+ *
+ * O MESMO wrapper recebe `onMouseDown={semSelecaoDeTexto}` — ver a função logo abaixo.
  */
+
+/**
+ * Impede que o **Shift+clique** da seleção em lote selecione também o TEXTO da tabela.
+ *
+ * Shift+clique é, para o navegador, "estender a seleção de texto até aqui": sem isto, marcar um
+ * intervalo de linhas pintava de azul todos os números entre os dois cliques (out/2026). Quem
+ * estende a seleção é o `mousedown`, não o `click` — cancelar ali desliga só esse efeito, e o
+ * `click` (que faz a seleção das linhas) continua chegando. Sem Shift não faz nada: o clique comum
+ * e a seleção de texto normal da tabela seguem como sempre.
+ */
+export function semSelecaoDeTexto(e: { shiftKey: boolean; preventDefault: () => void }): void {
+  if (e.shiftKey) e.preventDefault();
+}
 export interface RangeSelection<T> {
   /** Conjunto bruto de ids selecionados (para `.size`, `.has`, `Array.from`, `filter`). */
   selecionados: Set<T>;

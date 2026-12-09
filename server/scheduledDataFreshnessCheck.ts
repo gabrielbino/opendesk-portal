@@ -1,9 +1,11 @@
 import type { Request, Response } from "express";
 import { isScheduledAuthorized } from "./_core/cronAuth";
 import { notifyOwner } from "./_core/notification";
+import { avisarSeBackupAtrasado } from "./backupRemoto";
 import { getDb } from "./db";
 import { historicoVendas, superestoque } from "../drizzle/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
+import { dataSql, somaSql } from "./db/sqlAgregados";
 
 /**
  * Scheduled handler: checks if Superestocados data is stale and sends notification.
@@ -21,6 +23,15 @@ export async function dataFreshnessCheckHandler(req: Request, res: Response) {
       return res.status(403).json({ error: "cron-only" });
     }
 
+    /* Backup remoto atrasado: checado AQUI, fora do próprio job de envio — se o cron do envio parar
+       de existir, ninguém mais o chamaria para reclamar de si mesmo. Isolado num try: um problema
+       aqui não derruba o check do Superestocados, que é o motivo deste job. */
+    try {
+      await avisarSeBackupAtrasado();
+    } catch (error) {
+      console.warn("[DataFreshness] Falha ao checar o backup remoto:", error);
+    }
+
     const db2 = await getDb();
     if (!db2) {
       return res.status(500).json({ error: "Database unavailable" });
@@ -31,24 +42,25 @@ export async function dataFreshnessCheckHandler(req: Request, res: Response) {
 
     // Check 1: Last product update (csv-rotation)
     const [lastProductUpdate] = await db2
-      .select({ lastUpdate: sql<Date>`MAX(updatedAt)` })
+      .select({ lastUpdate: dataSql(sql`MAX(updatedAt)`) })
       .from(superestoque);
 
-    const lastProductUpdateDate = lastProductUpdate?.lastUpdate;
-    const lastProductUpdateStr = lastProductUpdateDate
-      ? new Date(lastProductUpdateDate).toISOString().split("T")[0]
-      : null;
+    const lastProductUpdateStr = lastProductUpdate?.lastUpdate?.toISOString().split("T")[0] ?? null;
 
     // Check 2: Last sales data date
     const [lastSalesDate] = await db2
-      .select({ lastDate: sql<string>`MAX(dataVenda)` })
+      .select({ lastDate: dataSql(sql`MAX(dataVenda)`) })
       .from(historicoVendas);
 
-    const lastSalesDateStr = lastSalesDate?.lastDate ?? null;
+    /* ⚠️ `MAX(dataVenda)` devolve um **Date**, não string. Enquanto isto estava declarado
+       `sql<string>`, o cálculo abaixo fazia `Date + "T12:00:00Z"` → data inválida → `diffDays`
+       NaN → `NaN > maxAllowedDays` sempre falso: o alerta de vendas desatualizadas NUNCA
+       disparava. */
+    const lastSalesDateStr = lastSalesDate?.lastDate?.toISOString().split("T")[0] ?? null;
 
     // Check 3: Count of sales dates (should be 15)
     const [salesDatesCount] = await db2
-      .select({ cnt: sql<number>`COUNT(DISTINCT dataVenda)` })
+      .select({ cnt: somaSql(sql`COUNT(DISTINCT dataVenda)`) })
       .from(historicoVendas);
 
     const totalSalesDates = salesDatesCount?.cnt ?? 0;
@@ -68,7 +80,7 @@ export async function dataFreshnessCheckHandler(req: Request, res: Response) {
 
     // Sales data: calculate business days since last update
     if (lastSalesDateStr) {
-      const lastSales = new Date(lastSalesDateStr + "T12:00:00Z");
+      const lastSales = new Date(`${lastSalesDateStr}T12:00:00Z`);
       const diffMs = now.getTime() - lastSales.getTime();
       const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 

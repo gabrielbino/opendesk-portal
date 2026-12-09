@@ -31,6 +31,66 @@ const read = (rel) => readFile(path.join(ROOT, rel), "utf8");
 const reset = process.argv.includes("--reset");
 const adminPassword = process.env.ADMIN_PASSWORD ?? "";
 
+/**
+ * Separa um script SQL em comandos (no `;` fora de string, identificador entre crases e comentário),
+ * guardando a linha onde cada um começa.
+ */
+function comandos(texto) {
+  const lista = [];
+  let inicio = 0;
+  let linha = 1;
+  let linhaInicio = 1;
+  let i = 0;
+  const empurra = (fim) => {
+    const sql = texto.slice(inicio, fim);
+    // Comentário condicional do mysqldump (`/*!40014 SET … */`) é comando: não pode sumir.
+    if (sql.replace(/--[^\n]*|\/\*(?!!)[\s\S]*?\*\//g, "").trim()) lista.push({ sql, linha: linhaInicio });
+  };
+  while (i < texto.length) {
+    const c = texto[i];
+    if (c === "\n") linha++;
+    if (c === "-" && texto[i + 1] === "-") {
+      while (i < texto.length && texto[i] !== "\n") i++;
+      continue;
+    }
+    if (c === "/" && texto[i + 1] === "*") {
+      const fim = texto.indexOf("*/", i + 2);
+      const bloco = texto.slice(i, fim < 0 ? texto.length : fim + 2);
+      linha += (bloco.match(/\n/g) || []).length;
+      i += bloco.length;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") {
+      i++;
+      while (i < texto.length) {
+        if (texto[i] === "\\" && c !== "`") {
+          i += 2;
+          continue;
+        }
+        if (texto[i] === "\n") linha++;
+        if (texto[i] === c) {
+          if (texto[i + 1] === c) {
+            i += 2;
+            continue;
+          }
+          break;
+        }
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (c === ";") {
+      empurra(i + 1);
+      inicio = i + 1;
+      linhaInicio = linha;
+    }
+    i++;
+  }
+  empurra(texto.length);
+  return lista;
+}
+
 // Ordem importa. Cada item: rótulo + SQL a aplicar (com o contexto de banco certo).
 async function run() {
   const conn = await mysql.createConnection({
@@ -64,7 +124,16 @@ async function run() {
     }
     for (const [label, sqlText] of steps) {
       process.stdout.write(`→ ${label}… `);
-      await conn.query(sqlText);
+      /* Comando a comando: com o arquivo inteiro num query só, o erro do banco não diz QUAL comando
+         falhou. Assim a mensagem traz a linha e o começo do comando. */
+      for (const { sql: stmt, linha } of comandos(sqlText)) {
+        try {
+          await conn.query(stmt);
+        } catch (e) {
+          const trecho = stmt.replace(/^\s*(--[^\n]*\n\s*)*/, "").slice(0, 300);
+          throw new Error(`${e.message}\n   (${label}, linha ${linha})\n   ${trecho}`);
+        }
+      }
       console.log("ok");
     }
     if (adminPassword) {

@@ -536,7 +536,7 @@ CREATE TABLE `gn_comprador_marcas` (
   `id` int NOT NULL AUTO_INCREMENT,
   `compradorId` int NOT NULL,
   `marca` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `gn_comprador_marcas_marca_unique` (`marca`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -547,8 +547,8 @@ CREATE TABLE `gn_compradores` (
   `id` int NOT NULL AUTO_INCREMENT,
   `nome` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `ativo` tinyint(1) NOT NULL DEFAULT '1',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `gn_compradores_nome_unique` (`nome`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -571,8 +571,8 @@ CREATE TABLE `gn_marca_aliases` (
   `id` int NOT NULL AUTO_INCREMENT,
   `variante` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `canonica` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `gn_marca_aliases_variante_unique` (`variante`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -582,8 +582,8 @@ CREATE TABLE `gn_marca_aliases` (
 CREATE TABLE `gn_marcas` (
   `id` int NOT NULL AUTO_INCREMENT,
   `marca` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `gn_marcas_marca_unique` (`marca`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -619,8 +619,8 @@ CREATE TABLE `indicadores_alerta_cfv_config` (
   `waAlertaEm` timestamp NULL DEFAULT NULL,
   `waUltimoAlertaEm` timestamp NULL DEFAULT NULL,
   `ativo` tinyint(1) NOT NULL DEFAULT '1',
-  `criadoEm` timestamp NOT NULL DEFAULT (now()),
-  `atualizadoEm` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `criadoEm` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `atualizadoEm` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -757,7 +757,7 @@ CREATE TABLE `indicadores_pedido_layout_hist` (
   `qtdCortados` int NOT NULL DEFAULT '0',
   `valorCortados` double NOT NULL DEFAULT '0',
   `qtdTotal` int NOT NULL DEFAULT '0',
-  `capturadoEm` timestamp NOT NULL DEFAULT (now()),
+  `capturadoEm` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `ipl_hist_dia_hhmm_estado_layout_unique` (`dia`,`hhmm`,`estado`,`layout`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -900,7 +900,7 @@ CREATE TABLE `monarq_alerta_tela_config` (
   `id` int NOT NULL,
   `ativo` tinyint(1) NOT NULL DEFAULT '1',
   `destinatarioIds` json DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -918,7 +918,7 @@ CREATE TABLE `monarq_backup_config` (
   `ultimoOk` tinyint(1) DEFAULT NULL,
   `ultimoResumo` json DEFAULT NULL,
   `ultimoErros` json DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -929,7 +929,7 @@ CREATE TABLE `monarq_coletor` (
   `online` tinyint(1) NOT NULL DEFAULT '0',
   `ultimoHeartbeat` timestamp NULL DEFAULT NULL,
   `versao` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -958,8 +958,8 @@ CREATE TABLE `monarq_config` (
   `alertaPedidoUltimoEm` timestamp NULL DEFAULT NULL,
   `alertaListaEm` timestamp NULL DEFAULT NULL,
   `alertaListaUltimoEm` timestamp NULL DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -970,7 +970,7 @@ CREATE TABLE `monarq_config_destino` (
   `configId` int NOT NULL,
   `destinoId` int NOT NULL,
   `habilitado` tinyint(1) NOT NULL DEFAULT '1',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `monarq_config_destino_unique` (`configId`,`destinoId`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -985,8 +985,8 @@ CREATE TABLE `monarq_destino` (
   `nome` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `ativo` tinyint(1) NOT NULL DEFAULT '1',
   `universal` tinyint(1) NOT NULL DEFAULT '0',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `monarq_destino_conta_tipo_ident_unique` (`waContaId`,`tipo`,`identificador`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1005,8 +1005,8 @@ CREATE TABLE `monarq_evento` (
   `alertadoEm` timestamp NULL DEFAULT NULL,
   `ultimoAlertaEm` timestamp NULL DEFAULT NULL,
   `resolvidoAvisado` tinyint(1) NOT NULL DEFAULT '0',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `monarq_evento_config_base_unique` (`configId`,`nomeBase`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1020,8 +1020,8 @@ CREATE TABLE `monarq_historico_dia` (
   `tevePedido` tinyint(1) NOT NULL DEFAULT '0',
   `qtdPedidos` int NOT NULL DEFAULT '0',
   `qtdLidos` int NOT NULL DEFAULT '0',
-  `criadoEm` timestamp NOT NULL DEFAULT (now()),
-  `atualizadoEm` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `criadoEm` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `atualizadoEm` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `monarq_historico_dia_config_dia_idx` (`configId`,`dia`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1051,8 +1051,8 @@ CREATE TABLE `monarq_lista` (
   `estadoDia` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'aguardando',
   `alertadoEm` timestamp NULL DEFAULT NULL,
   `ultimoAlertaEm` timestamp NULL DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1060,7 +1060,7 @@ CREATE TABLE `monarq_lista` (
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `monarq_log` (
   `id` int NOT NULL AUTO_INCREMENT,
-  `ts` timestamp NOT NULL DEFAULT (now()),
+  `ts` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `nivel` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'info',
   `msg` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   PRIMARY KEY (`id`)
@@ -1081,7 +1081,7 @@ CREATE TABLE `monarq_resumo_config` (
   `ultimoEnvioEm` timestamp NULL DEFAULT NULL,
   `ultimoOk` tinyint(1) DEFAULT NULL,
   `ultimoDetalhe` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1098,8 +1098,8 @@ CREATE TABLE `monarq_wa_conta` (
   `ultimoHeartbeat` timestamp NULL DEFAULT NULL,
   `logoutSolicitado` tinyint(1) NOT NULL DEFAULT '0',
   `ativo` tinyint(1) NOT NULL DEFAULT '1',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1116,7 +1116,7 @@ CREATE TABLE `monarq_wa_outbox` (
   `status` varchar(12) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'pendente',
   `tentativas` int NOT NULL DEFAULT '0',
   `erro` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `criadoEm` timestamp NOT NULL DEFAULT (now()),
+  `criadoEm` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `enviadoEm` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1132,7 +1132,7 @@ CREATE TABLE `monitor_playlist_itens` (
   `top` int NOT NULL DEFAULT '10',
   `dwellSeconds` int NOT NULL DEFAULT '30',
   `enabled` tinyint(1) NOT NULL DEFAULT '1',
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `monitor_playlist_itens_playlist_ordem_unique` (`playlistId`,`ordem`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1143,7 +1143,7 @@ CREATE TABLE `monitor_playlists` (
   `id` int NOT NULL AUTO_INCREMENT,
   `slug` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `nome` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `monitor_playlists_slug_unique` (`slug`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1158,8 +1158,8 @@ CREATE TABLE `parcial_contato_envios` (
   `filtroValores` json NOT NULL,
   `habilitado` tinyint(1) NOT NULL DEFAULT '1',
   `forcarEnvio` tinyint(1) NOT NULL DEFAULT '0',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `parcial_contato_envios_uk` (`contatoId`,`envioId`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1172,8 +1172,8 @@ CREATE TABLE `parcial_contatos` (
   `identificador` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `nome` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `ativo` tinyint(1) NOT NULL DEFAULT '1',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `parcial_contatos_tipo_ident_uk` (`tipo`,`identificador`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1205,8 +1205,8 @@ CREATE TABLE `parcial_envios` (
   `ultimoEnvio` timestamp NULL DEFAULT NULL,
   `proximoEnvio` timestamp NULL DEFAULT NULL,
   `habilitado` tinyint(1) NOT NULL DEFAULT '1',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `parcial_envios_slug_unique` (`slug`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1228,8 +1228,8 @@ CREATE TABLE `parcial_estado` (
   `proximoEnvio` timestamp NULL DEFAULT NULL,
   `botOnline` tinyint(1) NOT NULL DEFAULT '0',
   `ultimoHeartbeat` timestamp NULL DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1238,7 +1238,7 @@ CREATE TABLE `parcial_estado` (
 CREATE TABLE `parcial_grupos_wa` (
   `id` int NOT NULL,
   `grupos` json DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1249,7 +1249,7 @@ CREATE TABLE `parcial_imagem` (
   `mimeType` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'image/png',
   `base64` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
   `geradoEm` timestamp NULL DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1261,7 +1261,7 @@ CREATE TABLE `parcial_imagens` (
   `mimeType` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'image/png',
   `base64` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
   `geradoEm` timestamp NULL DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1269,7 +1269,7 @@ CREATE TABLE `parcial_imagens` (
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `parcial_log` (
   `id` int NOT NULL AUTO_INCREMENT,
-  `ts` timestamp NOT NULL DEFAULT (now()),
+  `ts` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `nivel` enum('ok','info','warn','erro') CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'info',
   `msg` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   PRIMARY KEY (`id`)
@@ -1285,7 +1285,7 @@ CREATE TABLE `parcial_previews` (
   `mimeType` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'image/png',
   `base64` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
   `geradoEm` timestamp NULL DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `parcial_previews_envio_sig_uk` (`envioId`,`sig`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1296,7 +1296,7 @@ CREATE TABLE `parcial_qr` (
   `id` int NOT NULL,
   `dataUrl` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
   `ts` timestamp NULL DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1333,8 +1333,8 @@ CREATE TABLE `pescador_historico` (
   `descontoPoliticaPerc` double DEFAULT NULL,
   `precoPoliticaHoje` double DEFAULT NULL,
   `embalagem` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `pescador_historico_nota_unique` (`estabelecimento`,`numeroNota`,`serieNota`,`seqItem`),
   KEY `pescador_historico_rede_data_idx` (`rede`,`dataEmissao`)
@@ -1374,8 +1374,8 @@ CREATE TABLE `pescador_meta` (
   `mcVarInvestEmp` double DEFAULT NULL,
   `mcVarAssociativismo` double DEFAULT NULL,
   `idPolCom` varchar(255) COLLATE utf8mb4_bin DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1391,8 +1391,8 @@ CREATE TABLE `pescador_pedidos` (
   `numeroDesdobramento` int DEFAULT NULL,
   `valorTotalPedido` double DEFAULT NULL,
   `motivoRejeicaoPedido` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `pescador_pedidos_unique` (`cnpjCliente`,`codigoPedidoCliente`,`numeroDesdobramento`),
   KEY `pescador_pedidos_rede_data_idx` (`rede`,`dataPedido`)
@@ -1435,8 +1435,8 @@ CREATE TABLE `pescador_pedidos_itens` (
   `dataNota` date DEFAULT NULL,
   `qtdFaturada` int DEFAULT '0',
   `precoPraticadoNota` double DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1517,8 +1517,8 @@ CREATE TABLE `pescador_triagem` (
   `loteVencimento` date DEFAULT NULL,
   `statusValidadeLote` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `embalagem` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `pescador_triagem_ean_politica_unique` (`ean`,`politica`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1862,7 +1862,7 @@ CREATE TABLE `responsabilidades_historico` (
   `oldValues` json DEFAULT NULL,
   `newValues` json DEFAULT NULL,
   `description` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1875,8 +1875,8 @@ CREATE TABLE `responsabilidades_pessoas` (
   `level` enum('junior','pleno','senior','especialista') CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'pleno',
   `isPrimary` tinyint(1) NOT NULL DEFAULT '0',
   `notes` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1888,8 +1888,8 @@ CREATE TABLE `responsabilidades_tags` (
   `description` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
   `color` varchar(7) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT '#3b82f6',
   `icon` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `responsabilidades_tags_name_unique` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1900,7 +1900,7 @@ CREATE TABLE `rupturas_compradores` (
   `id` int NOT NULL AUTO_INCREMENT,
   `fornecedor` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `comprador` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `rupturas_compradores_fornecedor_unique` (`fornecedor`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1914,7 +1914,7 @@ CREATE TABLE `rupturas_marca_resumo` (
   `totalAtivos` int NOT NULL DEFAULT '0',
   `qtdRuptura` int NOT NULL DEFAULT '0',
   `qtdZerados` int NOT NULL DEFAULT '0',
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `rupturas_marca_resumo_region_fornecedor_unique` (`region`,`fornecedor`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1932,7 +1932,7 @@ CREATE TABLE `rupturas_produtos` (
   `estoqueAtual` int NOT NULL DEFAULT '0',
   `vendaMedia` double NOT NULL DEFAULT '0',
   `valorCusto` double DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `rupturas_produtos_codigo_region_unique` (`codigo`,`region`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1945,7 +1945,7 @@ CREATE TABLE `superestocados_campanha_historico` (
   `descricao` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `dataInicio` date DEFAULT NULL,
   `dataFim` date DEFAULT NULL,
-  `criadoEm` timestamp NOT NULL DEFAULT (now()),
+  `criadoEm` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `finalizadoEm` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1958,8 +1958,8 @@ CREATE TABLE `superestocados_chat_history` (
   `superestoqueRegion` enum('SC','RS') CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `messages` json NOT NULL,
   `title` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -1970,8 +1970,8 @@ CREATE TABLE `superestocados_historico_vendas` (
   `superestoqueId` int NOT NULL,
   `dataVenda` date NOT NULL,
   `quantidade` int NOT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `historico_vendas_superestoque_data_unique` (`superestoqueId`,`dataVenda`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -1985,8 +1985,8 @@ CREATE TABLE `superestocados_lotes` (
   `vencimentoLote` date DEFAULT NULL,
   `estoqueLote` int NOT NULL DEFAULT '0',
   `qtdVendida` int NOT NULL DEFAULT '0',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `lote_superestoque_unique` (`superestoqueId`,`codLote`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -2003,8 +2003,8 @@ CREATE TABLE `superestocados_permanencia` (
   `diasPermanencia` int DEFAULT NULL,
   `transfRecebida` int NOT NULL DEFAULT '0',
   `transfEnviada` int NOT NULL DEFAULT '0',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -2045,8 +2045,8 @@ CREATE TABLE `superestocados_produtos` (
   `qtdProjetadoMesAtual` int DEFAULT '0',
   `precoPolitica` double DEFAULT NULL,
   `qtdVendaMesAtual` int DEFAULT '0',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `superestoque_codigo_region_unique` (`codigo`,`superestoqueRegion`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -2063,7 +2063,7 @@ CREATE TABLE `superestocados_resumo_semanal` (
   `valorMedicamentoZerado` double DEFAULT NULL,
   `valorNaoMedicamento` double DEFAULT NULL,
   `valorNaoMedicamentoZerado` double DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `superestocados_resumo_semanal_region_semana_unique` (`region`,`anoSemana`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -2191,8 +2191,8 @@ CREATE TABLE `suporte_kanban_colunas` (
   `module` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `columnKey` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `customName` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -2207,10 +2207,10 @@ CREATE TABLE `suporte_responsaveis` (
   `estimatedHours` int DEFAULT NULL,
   `actualHours` int DEFAULT NULL,
   `notes` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
-  `assignedAt` timestamp NOT NULL DEFAULT (now()),
+  `assignedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `completedAt` timestamp NULL DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -2299,8 +2299,8 @@ CREATE TABLE `sys_departamentos` (
   `id` int NOT NULL AUTO_INCREMENT,
   `name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `description` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `sys_departamentos_name_unique` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -2374,8 +2374,8 @@ CREATE TABLE `sys_parametros` (
   `modulo` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'geral',
   `descricao` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
   `updatedBy` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `sys_parametros_chave_unique` (`chave`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -2426,8 +2426,8 @@ CREATE TABLE `sys_usuarios` (
   `groupId` int DEFAULT NULL,
   `permissions` json DEFAULT NULL,
   `enabled` tinyint(1) NOT NULL DEFAULT '1',
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `lastSignedIn` timestamp NULL DEFAULT NULL,
   `avatarUrl` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
   `whatsapp` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
@@ -2482,8 +2482,8 @@ CREATE TABLE `tarefas_compras` (
   `dueDate` date DEFAULT NULL,
   `position` int NOT NULL DEFAULT '0',
   `createdById` int NOT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -2585,10 +2585,10 @@ CREATE TABLE `tarefas_responsaveis` (
   `estimatedHours` int DEFAULT NULL,
   `actualHours` int DEFAULT NULL,
   `notes` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
-  `assignedAt` timestamp NOT NULL DEFAULT (now()),
+  `assignedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `completedAt` timestamp NULL DEFAULT NULL,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -2619,8 +2619,8 @@ CREATE TABLE `ti_inventario_categorias` (
   `id` int NOT NULL AUTO_INCREMENT,
   `name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `description` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
-  `createdAt` timestamp NOT NULL DEFAULT (now()),
-  `updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updatedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `ti_inventario_categorias_name_unique` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -2726,7 +2726,7 @@ CREATE TABLE `validades_curtas_itens` (
   `valorEstoqueCusto` double DEFAULT NULL,
   `diasEstoque` double NOT NULL DEFAULT '0',
   `dataUltimaCompra` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `syncedAt` timestamp NOT NULL DEFAULT (now()),
+  `syncedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `vc_codigo_region_lote_uk` (`codigo`,`vcRegion`,`codLote`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

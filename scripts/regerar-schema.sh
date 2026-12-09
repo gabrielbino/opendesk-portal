@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Regera scripts/bootstrap/schema.sql (dump do schema vigente) a partir do schema anterior + as
-# migrações idempotentes em server/scripts/*/apply-schema.mjs.
+# migrações idempotentes em server/scripts/*/apply-schema.mjs. `DEFAULT (now())` sai como
+# `DEFAULT CURRENT_TIMESTAMP` (mesmo efeito no MySQL; o TiDB não aceita a forma com expressão).
 #
 #   MYSQL_URL=mysql://root:dev@127.0.0.1:3306 bash scripts/regerar-schema.sh
 #
@@ -22,7 +23,8 @@ for f in server/scripts/*/apply-schema.mjs; do
 done
 "${BIN}mysqldump" --default-character-set=utf8mb4 -h"$H" -P"$PORT" -u"$U" -p"$P" --no-data --skip-comments --skip-add-drop-table \
   --skip-set-charset --set-gtid-purged=OFF "$DB" 2>/dev/null \
-  | sed -E 's/ AUTO_INCREMENT=[0-9]+//' | tr -d '\r' > scripts/bootstrap/schema.sql.tmp
+  | sed -E 's/ AUTO_INCREMENT=[0-9]+//; s/DEFAULT \(now\(\)\)/DEFAULT CURRENT_TIMESTAMP/g' \
+  | tr -d '\r' > scripts/bootstrap/schema.sql.tmp
 { echo "SET NAMES utf8mb4;"; cat scripts/bootstrap/schema.sql.tmp; } > scripts/bootstrap/schema.sql
 rm scripts/bootstrap/schema.sql.tmp
 my -e "DROP DATABASE $DB"

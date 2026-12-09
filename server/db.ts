@@ -50,7 +50,10 @@ export async function getDb() {
       const connStr = /[?&]timezone=/i.test(base)
         ? base
         : base + (base.includes("?") ? "&" : "?") + "timezone=Z";
-      _db = drizzle(connStr);
+      // TLS: obrigatório em bancos gerenciados (ex.: TiDB Cloud, usado na demo pública). Liga sozinho
+      // quando o host é TiDB, ou com DATABASE_SSL=true. Usa a cadeia de CAs pública do Node.
+      const useSsl = process.env.DATABASE_SSL === "true" || /tidbcloud\.com/i.test(base);
+      _db = useSsl ? drizzle({ connection: { uri: connStr, ssl: { minVersion: "TLSv1.2" } } }) : drizzle(connStr);
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);
       _db = null;

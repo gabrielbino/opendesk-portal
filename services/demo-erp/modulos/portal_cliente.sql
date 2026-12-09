@@ -171,8 +171,8 @@ lojas AS (
 ),
 base AS (
   SELECT c.cod_cliente, c.cod_estabe, k.n,
-         CAST(CURDATE() - INTERVAL (l.desloc + k.n * l.passo) DAY AS DATETIME)
-           + INTERVAL (8 + MOD(k.n * 5 + c.cod_cliente, 10)) HOUR
+         CAST(CURDATE() - INTERVAL 0 + (l.desloc + k.n * l.passo) DAY AS DATETIME)
+           + INTERVAL 0 + (8 + MOD(k.n * 5 + c.cod_cliente, 10)) HOUR
            + INTERVAL MOD(k.n * 17 + c.cod_cliente, 60) MINUTE AS dt
   FROM lojas l
   JOIN erp_portal_cliente_clientes c ON c.cod_cliente = l.cod_cliente
@@ -304,7 +304,7 @@ INSERT INTO erp_portal_cliente_titulos
 WITH RECURSIVE p(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM p WHERE n < 3),
 parc AS (
   SELECT nt.*, c.cod_vendedor, p.n AS par, 1 + MOD(nt.num_nota, 3) AS qtd_par,
-         DATE(nt.dat_emissao) + INTERVAL (14 + 14 * p.n) DAY AS venc,
+         DATE(nt.dat_emissao) + INTERVAL 0 + (14 + 14 * p.n) DAY AS venc,
          ROUND(nt.vlr_total / (1 + MOD(nt.num_nota, 3)), 2) AS vlr_par
   FROM erp_portal_cliente_notas nt
   JOIN erp_portal_cliente_clientes c ON c.cod_cliente = nt.cod_cliente

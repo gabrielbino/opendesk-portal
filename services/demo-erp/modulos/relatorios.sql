@@ -355,7 +355,7 @@ JOIN erp_relatorios_zonas z ON z.cod_estabe = e.cod_estabe AND z.cod_zon = x.zon
 INSERT INTO erp_relatorios_lotes (cod_estabe, cod_produto, cod_lote, dat_vencim, cod_zon, loc_fis, qtd_saldo)
 SELECT s.estab, p.codigo,
        CONCAT('N', s.estab, LPAD(p.codigo - 2000, 3, '0'), 'A'),
-       DATE_ADD(CURDATE(), INTERVAL (90 + MOD(p.codigo * 29, 600)) DAY),
+       DATE_ADD(CURDATE(), INTERVAL 0 + (90 + MOD(p.codigo * 29, 600)) DAY),
        z.cod_zon,
        CONCAT(LPAD(z.num_rua_ini + MOD(p.codigo, z.num_rua_fim - z.num_rua_ini + 1), 2, '0'), '.',
               LPAD(1 + MOD(p.codigo * 7, 40), 3, '0'), '.', LPAD(1 + MOD(p.codigo, 4), 2, '0')),
@@ -378,7 +378,7 @@ WHERE p.codigo > 2000
 INSERT INTO erp_relatorios_lotes (cod_estabe, cod_produto, cod_lote, dat_vencim, cod_zon, loc_fis, qtd_saldo)
 SELECT d.cod_estabe, d.cod_produto,
        IF(d.zona = 43, CONCAT('V', d.cod_produto, 'X'), d.lote),
-       IF(d.zona = 43, DATE_SUB(CURDATE(), INTERVAL (5 + MOD(d.cod_produto, 60)) DAY), d.venc),
+       IF(d.zona = 43, DATE_SUB(CURDATE(), INTERVAL 0 + (5 + MOD(d.cod_produto, 60)) DAY), d.venc),
        d.zona,
        CONCAT(d.zona, '.', LPAD(1 + MOD(d.cod_produto * 3, 20), 3, '0'), '.01'),
        2 + MOD(d.cod_produto * 13, 40)

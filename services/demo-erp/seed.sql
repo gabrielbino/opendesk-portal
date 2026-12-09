@@ -71,8 +71,8 @@ SELECT
   DATE_SUB(CURDATE(), INTERVAL MOD(n*5,150) DAY) AS data_ultima_compra,
   CONCAT('L', 1000 + n) AS lote,
   -- Validade: alguns bem curtos (validades curtas), maioria longa.
-  CASE WHEN MOD(n,7) IN (1,2) THEN DATE_ADD(CURDATE(), INTERVAL (15 + MOD(n*13,150)) DAY)
-       ELSE DATE_ADD(CURDATE(), INTERVAL (200 + MOD(n*17,500)) DAY) END AS validade_lote,
+  CASE WHEN MOD(n,7) IN (1,2) THEN DATE_ADD(CURDATE(), INTERVAL 0 + (15 + MOD(n*13,150)) DAY)
+       ELSE DATE_ADD(CURDATE(), INTERVAL 0 + (200 + MOD(n*17,500)) DAY) END AS validade_lote,
   GREATEST(0, CASE WHEN MOD(n,7)=0 THEN 0 WHEN MOD(n,7) IN (1,2) THEN 800 + (n*7) ELSE 40 + MOD(n*3,120) END - MOD(n,15)) AS estoque_lote,
   DATE_SUB(CURDATE(), INTERVAL MOD(n*2,40) DAY) AS data_ultima_transferencia,
   5 + MOD(n*3,55) AS qtd_venda_mes_atual,

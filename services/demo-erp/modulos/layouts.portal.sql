@@ -91,7 +91,7 @@ WITH RECURSIVE
   ),
   arq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM arq WHERE n < 3),
   linhas AS (
-    SELECT CAST(@hoje - INTERVAL dias.d DAY AS DATETIME) + INTERVAL agenda.minuto MINUTE + INTERVAL (arq.n - 1) * 7 SECOND AS sp,
+    SELECT CAST(@hoje - INTERVAL dias.d DAY AS DATETIME) + INTERVAL agenda.minuto MINUTE + INTERVAL 0 + (arq.n - 1) * 7 SECOND AS sp,
            agenda.usuario, agenda.pasta, agenda.prefixo, arq.n, dias.d, agenda.pula_hoje
     FROM dias CROSS JOIN agenda JOIN arq ON arq.n <= agenda.arquivos
   )

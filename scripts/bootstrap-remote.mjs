@@ -93,8 +93,12 @@ function comandos(texto) {
 
 // Ordem importa. Cada item: rótulo + SQL a aplicar (com o contexto de banco certo).
 async function run() {
+  /* O banco que vier no fim da URL é ignorado: o script escolhe `opendesk`/`demo_erp` com USE, e
+     assim tanto faz a URL terminar em /test, /opendesk ou em nada. */
+  const semBanco = new URL(url);
+  semBanco.pathname = "/";
   const conn = await mysql.createConnection({
-    uri: url,
+    uri: semBanco.toString(),
     multipleStatements: true,
     ...(useSsl ? { ssl: { minVersion: "TLSv1.2" } } : {}),
   });

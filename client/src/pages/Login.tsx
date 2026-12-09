@@ -2,6 +2,7 @@ import { useAuth } from '@/_core/hooks/useAuth';
 import { trpc } from '@/lib/trpc';
 import { Eye, EyeOff, ArrowRight, ArrowLeft, User, Mail, Lock, ShieldCheck } from 'lucide-react';
 import LoadingSpinner from '@/components/LoadingSpinner';
+import ContasDemo from '@/components/ContasDemo';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
@@ -33,6 +34,8 @@ export default function Login() {
     setPassword('');
     setCodigo('');
   };
+
+  const contasDemo = trpc.auth.demo.useQuery(undefined, { staleTime: Infinity });
 
   const loginMutation = trpc.auth.login.useMutation({
     onSuccess: () => {
@@ -153,7 +156,7 @@ export default function Login() {
         <div className="relative flex items-center gap-3">
           <img
             src="/logo-opendesk.svg"
-            alt="OPENDESK"
+            alt="OpenDesk"
             className="h-12 w-auto object-contain xl:h-14"
           />
         </div>
@@ -200,7 +203,7 @@ export default function Login() {
         <div className="lg:hidden flex items-center gap-3 mb-8">
           <img
             src="/logo-opendesk-dashboard.svg"
-            alt="OPENDESK"
+            alt="OpenDesk"
             className="h-10 w-auto object-contain"
           />
         </div>
@@ -222,6 +225,18 @@ export default function Login() {
               </div>
 
               {/* Form */}
+              {mode === 'login' && (
+                <ContasDemo
+                  contas={contasDemo.data}
+                  entrando={loginMutation.isPending}
+                  onEntrar={(c) => {
+                    setEmail(c.email);
+                    setPassword(c.senha);
+                    loginMutation.mutate({ email: c.email, password: c.senha });
+                  }}
+                />
+              )}
+
               <form onSubmit={handleSubmit} className="space-y-4">
 
                 {/* Código (verificação apenas) */}

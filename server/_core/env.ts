@@ -5,6 +5,8 @@ export const ENV = {
   oAuthServerUrl: process.env.OAUTH_SERVER_URL ?? "",
   ownerOpenId: process.env.OWNER_OPEN_ID ?? "",
   isProduction: process.env.NODE_ENV === "production",
+  /** Instância pública de demonstração: mostra as contas demo no login e as protege (shared/demo.ts). */
+  demoMode: process.env.DEMO_MODE === "true",
   forgeApiUrl: process.env.BUILT_IN_FORGE_API_URL ?? "",
   forgeApiKey: process.env.BUILT_IN_FORGE_API_KEY ?? "",
   connectorSharedToken: process.env.CONNECTOR_SHARED_TOKEN ?? "",

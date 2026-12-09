@@ -6,6 +6,7 @@ import { protectedProcedure, router } from "../_core/trpc";
 import { getUserById, updateUserProfile, updateUserPassword } from "../db";
 import { upsertContato } from "../contatosStore";
 import { problemaNaSenha } from "@shared/senha";
+import { recusarSeContaDemo } from "../demo";
 
 /**
  * Perfil do usuário (auto-serviço) — cada um edita SÓ a si mesmo (escopo em `ctx.user.id`, não é
@@ -30,6 +31,7 @@ export const perfilRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      recusarSeContaDemo(ctx.user.email);
       // Normaliza WhatsApp para E.164 (só dígitos); '' ou null limpam.
       let whatsapp = input.whatsapp;
       if (whatsapp != null) {
@@ -66,6 +68,7 @@ export const perfilRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      recusarSeContaDemo(ctx.user.email);
       /* Mesma política do cadastro e da redefinição — senão a troca pelo Perfil viraria a porta
          por onde se contorna a regra nova. */
       const problema = problemaNaSenha(input.newPassword);

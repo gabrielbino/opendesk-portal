@@ -43,6 +43,7 @@ import { LIMITE_PEDIDO_SENHA, exigirLimiteIp } from "../../limitePorIp";
 import * as loginRateLimit from "../../loginRateLimit";
 import { revalidarTodos } from "../../portalClienteAcesso";
 import { hashDeToken, sortearTokenLongo } from "../../tokenDescartavel";
+import { contasDemoPublicas, recusarSeContaDemo } from "../../demo";
 
 const CREDENCIAIS_INVALIDAS = "E-mail ou senha inválidos.";
 
@@ -69,6 +70,9 @@ export const sessaoRouter = routerCliente({
    * tela decide para onde ir. As lojas de um pagador SUSPENSO não vão: a tela mostra só o aviso
    * dele (com 1.220 lojas, listá-las uma a uma suspensas seria uma parede).
    */
+  /** Conta pública da demonstração para a tela de entrada — `null` fora do DEMO_MODE. */
+  demo: publicoClienteProcedure.query(() => contasDemoPublicas("cliente")),
+
   eu: publicoClienteProcedure.query(async ({ ctx }) => {
     if (!ctx.conta) return null;
     const [pagadores, lojas] = await Promise.all([listarPagadores(ctx.conta.id), listarLojas(ctx.conta.id)]);
@@ -249,6 +253,7 @@ export const senhaRouter = routerCliente({
   alterar: contaProcedure
     .input(z.object({ atual: z.string().min(1).max(200), nova: z.string().max(200) }))
     .mutation(async ({ ctx, input }) => {
+      recusarSeContaDemo(ctx.conta.email);
       if (!(await bcrypt.compare(input.atual, ctx.conta.passwordHash))) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "A senha atual não confere." });
       }

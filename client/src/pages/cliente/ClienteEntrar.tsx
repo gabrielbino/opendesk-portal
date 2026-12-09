@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Building2, Lock, Mail, ShieldCheck, User } from "lucide-react";
 
 import LoadingSpinner from "@/components/LoadingSpinner";
+import ContasDemo from "@/components/ContasDemo";
 import CampoAcesso, { BotaoAcesso } from "@/components/cliente/CampoAcesso";
 import ContatoWhatsApp from "@/components/cliente/ContatoWhatsApp";
 import MolduraAcessoCliente from "@/components/cliente/MolduraAcessoCliente";
@@ -63,6 +64,8 @@ export default function ClienteEntrar() {
     await utils.sessao.eu.invalidate();
     setLocation("/");
   };
+
+  const contasDemo = trpcCliente.sessao.demo.useQuery(undefined, { staleTime: Infinity });
 
   const entrar = trpcCliente.sessao.entrar.useMutation({
     onSuccess: entrouNoPortal,
@@ -142,6 +145,18 @@ export default function ClienteEntrar() {
           {modo === "esqueci" && "Informe o e-mail da sua conta e enviaremos um link para criar uma nova senha."}
         </p>
       </div>
+
+      {modo === "entrar" && (
+        <ContasDemo
+          contas={contasDemo.data}
+          entrando={entrar.isPending}
+          onEntrar={(c) => {
+            setEmail(c.email);
+            setSenha(c.senha);
+            entrar.mutate({ email: c.email, senha: c.senha });
+          }}
+        />
+      )}
 
       <form onSubmit={enviar} className="space-y-4">
         {modo === "identificar" && (

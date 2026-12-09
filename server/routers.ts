@@ -164,6 +164,7 @@ import { repassesRouter } from "./routers/repasses";
 import { adminRouter } from "./routers/admin";
 import { subscriptionsRouter } from "./routers/subscriptions";
 import { contasClienteRouter } from "./routers/contasCliente";
+import { contasDemoPublicas } from "./demo";
 // Email service removed - keeping system notifications only
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
@@ -217,6 +218,9 @@ export const appRouter = router({
       if (!ctx.user) return null;
       return db.sanitizeUser(ctx.user);
     }),
+
+    /** Contas públicas da demonstração para a tela de login — `null` fora do DEMO_MODE. */
+    demo: publicProcedure.query(() => contasDemoPublicas("portal")),
     
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);

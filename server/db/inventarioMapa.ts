@@ -64,6 +64,18 @@ function rowToEquipment(r: any): Equipment {
       departamento: r.departamento ?? "",
       status: (r.status ?? "Offline") as EquipmentStatus,
     },
+    /* Linha anterior à ficha técnica vem com tudo NULL — cai na ficha vazia, nunca em `undefined`,
+       para o formulário do cliente não ter de tratar dois formatos. */
+    ficha: {
+      fabricante: r.fabricante ?? "",
+      modelo: r.modelo ?? "",
+      serial: r.serial ?? "",
+      processador: r.processador ?? "",
+      memoriaGB: r.memoriaGB ?? null,
+      disco: r.disco ?? "",
+      ipv4: r.ipv4 ?? "",
+      coletadoEm: r.coletadoEm ?? null,
+    },
     perifericos,
   };
 }
@@ -254,6 +266,14 @@ function equipmentValues(e: Equipment) {
     responsavel: e.geral.responsavel,
     departamento: e.geral.departamento,
     status: e.geral.status,
+    fabricante: e.ficha?.fabricante ?? "",
+    modelo: e.ficha?.modelo ?? "",
+    serial: e.ficha?.serial ?? "",
+    processador: e.ficha?.processador ?? "",
+    memoriaGB: e.ficha?.memoriaGB ?? null,
+    disco: e.ficha?.disco ?? "",
+    ipv4: e.ficha?.ipv4 ?? "",
+    coletadoEm: e.ficha?.coletadoEm ?? null,
     perifericos: e.perifericos ?? [],
   };
 }
@@ -293,6 +313,17 @@ export async function updateEquipment(id: string, data: Partial<Equipment>): Pro
     if (g.responsavel !== undefined) set.responsavel = g.responsavel;
     if (g.departamento !== undefined) set.departamento = g.departamento;
     if (g.status !== undefined) set.status = g.status;
+  }
+  if (data.ficha !== undefined) {
+    const fi = data.ficha;
+    if (fi.fabricante !== undefined) set.fabricante = fi.fabricante;
+    if (fi.modelo !== undefined) set.modelo = fi.modelo;
+    if (fi.serial !== undefined) set.serial = fi.serial;
+    if (fi.processador !== undefined) set.processador = fi.processador;
+    if (fi.memoriaGB !== undefined) set.memoriaGB = fi.memoriaGB;
+    if (fi.disco !== undefined) set.disco = fi.disco;
+    if (fi.ipv4 !== undefined) set.ipv4 = fi.ipv4;
+    if (fi.coletadoEm !== undefined) set.coletadoEm = fi.coletadoEm;
   }
   await db.update(inventarioMapaEquipamentos).set(set).where(eq(inventarioMapaEquipamentos.id, id));
 }

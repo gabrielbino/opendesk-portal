@@ -16,15 +16,35 @@ import type { ConfigRow, PainelItem, VistaMonitor } from "./types";
  */
 
 /**
- * DENSIDADE do grid — ajuste AQUI quantos mini-cards por linha em cada breakpoint.
- * Ex.: para densidade máxima, suba o xl para `xl:grid-cols-9` (e mobile para `grid-cols-3`).
+ * DENSIDADE do grid — **largura do card**, não número de colunas.
+ *
+ * `auto-fill` + `minmax` fixa a largura MÍNIMA do mini-card e deixa o navegador encaixar quantos
+ * couberem por linha: o painel ganha COLUNAS quando a tela (ou o container) cresce, em vez de
+ * esticar os cards — que era o efeito colateral de fixar o número de colunas por breakpoint.
+ *
+ * 115px é o piso confortável do conteúdo: o texto de tempo ("há 1374d 6h") cabe inteiro e o nome
+ * trunca — que é o comportamento que o card já tinha. Em 320px ainda dá 2 por linha.
+ *
+ * Para cards maiores/menores, mexa só no minmax abaixo. ⚠️ O `GRID_GAP` também define quantos cabem
+ * por linha (com 32px de respiro, cada ~4 cards "custam" um a mais em largura).
  */
-const GRID_COLS = "grid-cols-2 min-[420px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8";
+const GRID_COLS = "grid-cols-[repeat(auto-fill,minmax(115px,1fr))]";
 
-// Ordem das cores (pior → melhor). Azul entra entre amarelo e verde; a ordem relativa das demais
-// não muda. Dentro de cada cor, ordena pelo horário (mais antigo primeiro).
-const PESO: Record<StatusCor, number> = { vermelho: 0, amarelo: 1, azul: 2, verde: 3, inativo: 4 };
-const PAGE_SIZE = 60;
+/** Respiro entre os cards — o mesmo de sempre (32px); o visual do card não muda. */
+const GRID_GAP = "gap-8";
+
+// Ordem das cores = ordem do TEMPO SEM PEDIDO, da mais antiga para a mais recente, com o vermelho
+// (urgência: pedido travado) sempre à frente:
+//   vermelho → dormente (28d+) → amarelo (>1 dia) → azul (hoje, parado) → verde (última hora) → inativo
+// Dentro de cada cor, também do mais antigo para o mais recente. Mesma ordem nos KPIs, no resumo e
+// na imagem do WhatsApp — o painel inteiro conta a mesma história.
+const PESO: Record<StatusCor, number> = { vermelho: 0, dormente: 1, amarelo: 2, azul: 3, verde: 4, inativo: 5 };
+/**
+ * Cards por página. Com ~10 a 13 por linha nas telas do comercial, 120 cabe em ~10 linhas e mostra
+ * TODAS as integrações de uma vez (hoje 63 de pedidos e 52 listas) — antes, com 60, sobrava uma 2ª
+ * página com 3 cards. A paginação continua no lugar para quando a base crescer.
+ */
+const PAGE_SIZE = 120;
 
 export interface CaminhosGridProps {
   itens: PainelItem[];
@@ -116,7 +136,7 @@ export default function CaminhosGrid({ itens, busca, filtroCor, onCardClick, onL
         </div>
       ) : (
         <>
-          <div className={cn("grid gap-8", GRID_COLS)}>
+          <div className={cn("grid", GRID_GAP, GRID_COLS)}>
             {pageItens.map((it) => (
               <MiniCard key={it.config.id} item={it} agoraMs={agoraMs} modo={modo} onClick={() => onCardClick(it.config)} />
             ))}

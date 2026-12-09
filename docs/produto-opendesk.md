@@ -1,6 +1,6 @@
 # OpenDesk — do portal interno ao produto implantável
 
-Documento-mestre do esforço de transformar o portal (ex-NEROS/Neosul) em um **produto
+Documento-mestre do esforço de transformar um portal corporativo interno em um **produto
 genérico e implantável**, com as integrações rodando localmente e orquestradas por
 `docker-compose` ("produto na caixa"). Complementa o `CLAUDE.md` (que descreve o portal em si).
 
@@ -12,8 +12,8 @@ genérico e implantável**, com as integrações rodando localmente e orquestrad
   cliente atual + **UI para cadastrar/testar queries nomeadas**.
 - **Runtime:** `docker-compose` (portal + bancos + query-api + erp-demo + wa-gateway + collector).
 - **WhatsApp:** gateway real (`whatsapp-web.js`), pareando um número dedicado.
-- **Infarma → ERP:** genericizar tudo, **incluindo o enum** de status de chamado
-  (`Pendente Infarma` → `Pendente ERP`) com ajuste de schema + re-seed.
+- **ERP genérico:** nenhuma referência ao ERP de origem, **incluindo o enum** de status de chamado
+  (`Pendente ERP`) com ajuste de schema + re-seed.
 - **Repositório:** repo pessoal novo, **histórico zerado**, push só no final (após sanitização).
   O `origin` da empresa foi renomeado para `empresa` (sem push acidental).
 
@@ -23,12 +23,12 @@ genérico e implantável**, com as integrações rodando localmente e orquestrad
 |---|---|---|
 | `portal` | app React/tRPC (este repo) | ✅ roda local |
 | `db-portal` | MySQL do portal (`opendesk`) | ✅ roda local |
-| `query-api` | API de **queries nomeadas** + UI de autoria/teste (substitui a "API Neosul") | ✅ pronta (`services/query-api`, porta 4000) |
+| `query-api` | API de **queries nomeadas** + UI de autoria/teste (substitui a "API do ERP") | ✅ pronta (`services/query-api`, porta 4000) |
 | `demo-erp-db` | MySQL "ERP de cliente" sintético (vendas/estoque/pedidos) → painéis com dados | ✅ seed em `services/demo-erp` (banco `demo_erp`) |
 | `wa-gateway` | gateway WhatsApp genérico (`connector/monitor-wa-gateway`) | ✅ roda local (pareado, envio testado pelo portal) |
 | `collector` | coletor FTP/pasta parametrizável por cliente (`connector/monitor-arquivos`) | ✅ genericizado + roda local (heartbeat ok; caminhos vêm do portal) |
 
-## Contrato da query-api (o portal já fala isso — `server/neosulApi.ts`)
+## Contrato da query-api (o portal já fala isso — `server/erpApi.ts`)
 
 - `POST /api/auth/login`  `{ usuario, senha }` → `{ token, expiraEm }`
 - `POST /api/consulta/executar`  `{ chave, parametros }` (Bearer) → `{ dados: [ {...}, ... ] }`
@@ -36,7 +36,11 @@ genérico e implantável**, com as integrações rodando localmente e orquestrad
 
 ### Queries nomeadas consumidas (chave → parâmetros → colunas esperadas)
 
-Ver `server/neosulQueries.ts` para o parse exato. Resumo:
+São 42 no total: as do núcleo abaixo + as de cada módulo em `services/demo-erp/modulos/*.queries.json`
+(Formação de Preço, Pescador/Pedidos Cortados, Compras/Repasses, Relatórios, Portal do Cliente,
+Layouts de Integração). Depois de mexer em `modulos/`, rode `node services/demo-erp/montar.mjs`.
+
+Ver `server/erpQueries.ts` para o parse exato. Resumo:
 
 | chave | parâmetros | colunas principais retornadas |
 |---|---|---|
@@ -46,7 +50,7 @@ Ver `server/neosulQueries.ts` para o parse exato. Resumo:
 | `qtd_pedido_cortado_layout` | — | `Layout, Estado, Qt_Ped, VALOR, DT_HORA` |
 | `qtd_pedido_dia` | — | `Layout, Estado, Qt_Ped` |
 | `grupo_clientes_cnpj` | — | `Cgc_Cpf, Cod_GrpCli, Des_GrpCli` |
-| `pescador_3` (codigoQuery 15) | `empresa, idPolCom, regiaoTributaria, varFrete, varPerdasVencidos, varContratos, varInvestEmp, varAssociativismo` | superset de Triagem/MC (ver tipo `PescadorTriagemRow`) |
+| `pescador_triagem`, `pescador_pedidos`, `pescador_historico` | política, premissas (`var*`), janela de dias | Triagem/MC, pedidos eletrônicos e notas — ver `server/erpQueries.ts` |
 
 > Números podem vir em formato BR ("1.234,56"); datas em ISO ou DD/MM/YYYY. O portal já normaliza.
 > A 1ª coluna pode vir com BOM UTF-8 — o portal remove (`stripBomKeys`).
@@ -54,10 +58,10 @@ Ver `server/neosulQueries.ts` para o parse exato. Resumo:
 ## Fases
 
 - **Fase 0 — rodar local** ✅ (docker MySQL + `drizzle-kit push` + seed admin; `pnpm dev`).
-- **Fase 1 — rebrand visível** ✅ (NEROS/Neosul → OpenDesk; `tsc` verde).
+- **Fase 1 — rebrand visível** ✅ (marca de origem → OpenDesk; `tsc` verde).
 - **Fase 2 — integrações como produto** 🔨
-  - 2a. Genericizar nomes de código/env (neosul→genérico) e **Infarma→ERP incl. enum + re-seed**.
-    ✅ FEITO — `erpApi.ts`/`erpQueries.ts`, `ERP_API_*`, marca `Neosul→OpenDesk`, enum de status
+  - 2a. Genericizar nomes de código/env e o ERP (**incl. enum + re-seed**).
+    ✅ FEITO — `erpApi.ts`/`erpQueries.ts`, `ERP_API_*`, marca OpenDesk, enum de status
     `Pendente ERP` (schema + ALTER no banco). `tsc` verde; testes afetados verdes.
     ⚠️ `vitest run server/` só fica 100% verde com `DATABASE_URL` no ambiente (o vitest não lê o `.env`).
   - 2b. **query-api** + **demo-erp-db** (painéis com dados). ✅ FEITO — Indicadores, Rupturas,
@@ -89,7 +93,7 @@ Ver `server/neosulQueries.ts` para o parse exato. Resumo:
   re-bootstrap:** `docker compose down -v && docker compose up -d`.
 - **Só o banco (para dev com hot reload):** `docker compose up -d db` e então `pnpm dev`.
 - **Bootstrap** (o que roda sozinho no 1º `up`, quando o volume está vazio):
-  `scripts/bootstrap/schema.sql` (108 tabelas) → `scripts/bootstrap/seed.sql` (admin + departamentos
+  `scripts/bootstrap/schema.sql` (149 tabelas) → `scripts/bootstrap/seed.sql` (admin + departamentos
   + singletons de config) → `services/demo-erp/seed.sql` (ERP sintético) →
   `services/demo-erp/queries-seed.sql` (queries nomeadas). Para rodar à mão num MySQL já de pé, aplique
   os 4 na ordem (o `seed.sql` assume banco `opendesk`; os de demo criam/usam `demo_erp`).

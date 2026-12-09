@@ -17,6 +17,7 @@
  *   POST /api/monitor-arquivos/wa/grupos        → gateway publica a lista de grupos de uma conta
  *   POST /api/monitor-arquivos/backup/config    → job de backup: dados a arquivar (corte/extensões/caminhos)
  *   POST /api/monitor-arquivos/backup/report    → job de backup: resultado (cria notificação no sino)
+ *   POST /api/monitor-arquivos/ftp/exclusoes    → coletor: exclusões do log do FTP do IIS (recebimento dos Layouts Integração)
  */
 
 import type { Express, Request, Response } from "express";
@@ -24,6 +25,7 @@ import { z } from "zod";
 import { ENV } from "./_core/env";
 import { isConnectorAuthorized } from "./superestocadosConnectorIngestion";
 import * as cp from "./monitorArquivosControlPlane";
+import { avisarRecebidos, registrarExclusoes } from "./layoutsRecebimento";
 
 function authorize(req: Request, res: Response): boolean {
   if (!ENV.monitorAgenteToken.trim()) {
@@ -118,7 +120,40 @@ const backupReportSchema = z.object({
   erros: z.array(z.object({ caminho: z.string().max(512), erro: z.string().max(512) })).max(200).optional(),
 });
 
+/** Lote de exclusões do log do FTP do IIS (o coletor manda até 2000 por POST). */
+const ftpExclusoesSchema = z.object({
+  exclusoes: z
+    .array(
+      z.object({
+        ocorridoEm: z.string().datetime(),
+        usuario: z.string().min(1).max(120),
+        pasta: z.string().min(1).max(400),
+        arquivo: z.string().min(1).max(255),
+      }),
+    )
+    .max(5000),
+});
+
 export function registerMonitorArquivosBridge(app: Express) {
+  // Exclusões do FTP do IIS (`DELE … 250`): auditoria + confirmação de recebimento dos Layouts
+  // Integração. O coletor só avança a posição no log depois deste 200 — repetidos são descartados.
+  app.post("/api/monitor-arquivos/ftp/exclusoes", async (req, res) => {
+    if (!authorize(req, res)) return;
+    const parsed = ftpExclusoesSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, message: "Payload de exclusões do FTP inválido." });
+    }
+    return handle(res, async () => {
+      const r = await registrarExclusoes(parsed.data.exclusoes.map((e) => ({ ...e, ocorridoEm: new Date(e.ocorridoEm) })));
+      /* Exclusão nova pode ter virado um card para "recebido": avisa já (uma vez por card/dia). Falha
+         aqui não derruba a ingestão — as exclusões já estão gravadas e o job de 5 min tenta de novo. */
+      if (r.novas > 0) {
+        await avisarRecebidos().catch((e) => console.error("[Layouts] aviso de recebido falhou:", e));
+      }
+      return r;
+    });
+  });
+
   // Heartbeat do coletor: reporta online e recebe os caminhos ativos a varrer.
   app.post("/api/monitor-arquivos/heartbeat", async (req, res) => {
     if (!authorize(req, res)) return;

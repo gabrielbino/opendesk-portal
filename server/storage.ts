@@ -1,4 +1,5 @@
-// Storage de arquivos PLUGGABLE (anexos/uploads/backup), desacoplado do Manus.
+// Storage de arquivos PLUGGABLE (anexos/uploads), desacoplado do Manus. O backup do banco NÃO passa
+// por aqui: é o mysqldump da VM + a cópia remota no R2 (server/backupRemoto.ts).
 //
 // Driver escolhido por STORAGE_DRIVER (server/_core/env.ts):
 //   - "forge": storage do Manus (Forge) — compat com o que já existe (padrão se houver credencial).
@@ -6,8 +7,9 @@
 //   - "local": disco local da VM (servido em /local-storage/* — ver registerLocalStorage).
 //   - auto (sem STORAGE_DRIVER): "forge" se houver credencial Forge, senão "local".
 //
-// A interface pública (storagePut/storageGet) é a MESMA em qualquer driver — os consumidores
-// (uploadRoute, uploadAttachment, backupService, subscriptions) não mudam. Ver docs/migracao-infra-propria.md §3.2.
+// A interface pública (storagePut/storageGet/storageLer/storageRemover) é a MESMA em qualquer
+// driver — os consumidores (uploadAttachment, uploadRoute, repassesArquivo, subscriptions) não
+// mudam. Ver docs/migracao-infra-propria.md §3.2.
 
 import { promises as fs } from "fs";
 import path from "path";
@@ -101,6 +103,13 @@ async function localPut(key: string, data: Buffer | Uint8Array | string, _conten
 async function localGet(key: string) {
   return { key, url: localUrl(key) };
 }
+async function localLer(key: string): Promise<Buffer> {
+  return fs.readFile(localStoragePath(key));
+}
+async function localRemover(key: string): Promise<void> {
+  /* `force`: arquivo que já não existe não é erro — remover é idempotente. */
+  await fs.rm(localStoragePath(key), { force: true });
+}
 
 // ───────────────────────── S3 / MinIO ─────────────────────────
 // Import LAZY do SDK: só carrega @aws-sdk quando o driver é "s3" (deploys forge/local não precisam dele).
@@ -143,6 +152,18 @@ async function s3Put(key: string, data: Buffer | Uint8Array | string, contentTyp
 async function s3Get(key: string) {
   return { key, url: s3PublicUrl(key) ?? (await s3SignedGet(key)) };
 }
+async function s3Ler(key: string): Promise<Buffer> {
+  const client = await s3Client();
+  const { GetObjectCommand } = await (_s3mod ??= import("@aws-sdk/client-s3"));
+  const resp = await client.send(new GetObjectCommand({ Bucket: ENV.s3Bucket, Key: key }));
+  if (!resp.Body) throw new Error(`Storage 's3': objeto vazio (${key}).`);
+  return Buffer.from(await resp.Body.transformToByteArray());
+}
+async function s3Remover(key: string): Promise<void> {
+  const client = await s3Client();
+  const { DeleteObjectCommand } = await (_s3mod ??= import("@aws-sdk/client-s3"));
+  await client.send(new DeleteObjectCommand({ Bucket: ENV.s3Bucket, Key: key }));
+}
 
 // ───────────────────────── API pública ─────────────────────────
 export async function storagePut(
@@ -170,5 +191,42 @@ export async function storageGet(relKey: string): Promise<{ key: string; url: st
       return s3Get(key);
     case "local":
       return localGet(key);
+  }
+}
+
+/**
+ * Conteúdo do arquivo, para uma rota do PORTAL servir depois de conferir permissão.
+ *
+ * É o caminho de arquivo que não deve ter URL própria: a URL do storage só pede sessão (ou nem
+ * isso, no S3 pré-assinado), então quem precisa de permissão por módulo lê por aqui e responde
+ * pela rota do módulo — ver `server/repassesArquivo.ts`.
+ */
+export async function storageLer(relKey: string): Promise<Buffer> {
+  const key = normalizeKey(relKey);
+  switch (resolveDriver()) {
+    case "forge": {
+      const { url } = await forgeGet(key);
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`Storage 'forge': download falhou (${resp.status}).`);
+      return Buffer.from(await resp.arrayBuffer());
+    }
+    case "s3":
+      return s3Ler(key);
+    case "local":
+      return localLer(key);
+  }
+}
+
+/** Remove o arquivo. Idempotente: chave que já não existe não é erro. */
+export async function storageRemover(relKey: string): Promise<void> {
+  const key = normalizeKey(relKey);
+  switch (resolveDriver()) {
+    case "forge":
+      /* A Forge saiu do ar com a migração (ago/2026) e nunca expôs remoção para nós. */
+      throw new Error("Storage 'forge' não permite remover arquivos — use STORAGE_DRIVER local/s3.");
+    case "s3":
+      return s3Remover(key);
+    case "local":
+      return localRemover(key);
   }
 }

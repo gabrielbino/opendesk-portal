@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -30,6 +31,7 @@ import {
   Pencil,
   Search,
   StickyNote,
+  Sparkles,
   Target,
   TrendingDown,
   Users,
@@ -37,6 +39,7 @@ import {
 } from "lucide-react";
 import { useLocation } from "wouter";
 
+import { contar } from "@/lib/plural";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -60,8 +63,16 @@ import { Textarea } from "@/components/ui/textarea";
 import MultiSelectFilter from "@/components/MultiSelectFilter";
 import PanelHeaderActions from "@/components/PanelHeaderActions";
 import PanelHeader from "@/components/PanelHeader";
-import SortableHeader from "@/components/SortableHeader";
-import { DATA_TABLE_SHELL, DATA_TABLE_EL, DATA_TABLE_HEAD_ROW } from "@/components/dataTable";
+import ColunaCabecalho from "@/components/tabela/ColunaCabecalho";
+import EstadoDaGrade from "@/components/tabela/EstadoDaGrade";
+import { ATRIBUTO_COLUNA, ATRIBUTO_DESTAQUE, useLarguraColunas } from "@/hooks/useLarguraColunas";
+import {
+  aplicarFiltrosColuna,
+  contarColunasFiltradas,
+  type FiltroColunas,
+  type LarguraColunas,
+} from "@shared/tabelaColunas";
+import { DATA_TABLE_SHELL, DATA_TABLE_EL, DATA_TABLE_HEAD_ROW, LINHA_MARCADA_CLASSE, LINHA_MARCADA_FILETE, LINHA_MARCADA_FUNDO } from "@/components/dataTable";
 import SegmentedTabs from "@/components/SegmentedTabs";
 import SuperestocadosValorTrend from "./SuperestocadosValorTrend";
 import {
@@ -71,18 +82,30 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { trpc } from "@/lib/trpc";
+import { baixarBase64 } from "@/lib/baixarArquivo";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 import { VencimentoTag } from "@/components/VencimentoTag";
 import { DataTablePagination } from "@/components/DataTablePagination";
-import { useRangeSelection } from "@/hooks/useRangeSelection";
+import { semSelecaoDeTexto, useRangeSelection } from "@/hooks/useRangeSelection";
 import { estoqueIdealSuperestocado, excessoReaisSuperestocado, reducaoExcessoPct } from "@shared/superestocados";
 import SuperestocadosRulesModal from "./SuperestocadosRulesModal";
 import SuperestocadosAIChat from "./SuperestocadosAIChat";
+import { useAcaoFlutuante } from "@/components/chat/AcoesFlutuantes";
+import {
+  diasEntre,
+  ehDiaIso,
+  formatarDataBr,
+  formatarDataHoraBr,
+  hojeSP,
+  somarMeses,
+} from "@shared/datas";
 import {
   buildStickyColumnLayout,
   formatQuantityTooltipValue,
   getFrozenColumnKeys,
   SELECTION_COLUMN_WIDTH,
+  STICKY_COLUMNS,
   type StickyColumnKey,
 } from "./superestocadosTableHelpers";
 
@@ -266,6 +289,79 @@ const DIAS_SEM_VENDA_ALERTA = 3;
 /** Meses para considerar vencimento próximo (9 meses) */
 const VENCIMENTO_PROXIMO_MESES = 9;
 
+/**
+ * ⏸️ **Assistente de IA parado** até o novo modelo entrar (set/2026).
+ *
+ * A ação continua aparecendo na pilha flutuante, **desabilitada e dizendo por quê** — some-la
+ * deixaria a impressão de que a funcionalidade foi removida. O painel não é montado enquanto isto
+ * for `true`, então nada consulta a IA antiga.
+ *
+ * **Para religar**: troque para `false`. O componente e a rota continuam no lugar; quem religar
+ * deve conferir se o `SuperestocadosAIChat` ainda desenha o próprio botão flutuante (ele desenhava)
+ * e, se sim, passar a abertura pela ação daqui para não voltarem dois botões no mesmo canto.
+ */
+const IA_EM_DESENVOLVIMENTO = true;
+
+/**
+ * Linha **marcada pelo checkbox** — mesmo gesto do painel de Formação de Preço, na paleta daqui
+ * (o teal que já aparece no `accent-teal-500` do checkbox e no indicador de ordenação).
+ *
+ * ⚠️ O fundo da marcação **vence o âmbar do alerta** (sem venda / vencido). Não se perde
+ * informação: os dois alertas têm marca própria DENTRO da linha — o selo "⚠ 15D" na coluna Código e
+ * o chip da data em Vencimento —, então o âmbar é reforço, não o único sinal. O contrário é que
+ * seria ruim: uma linha marcada que continuasse âmbar não daria para distinguir das vizinhas.
+ *
+ * O filete fica na célula do checkbox, que é a congelada à esquerda: assim a marcação continua
+ * visível com a grade rolada para o lado, quando o fundo já saiu da tela.
+ */
+/**
+ * As colunas da grade, na ordem padrão. A grade desenha por aqui, na ordem do operador (`grade`):
+ * mover, ocultar e destacar. `estoqueInicial` não tem largura no registro de congeladas e fica
+ * logo depois de "Dias Est." onde quer que ela esteja.
+ */
+const COLUNAS_SUPER: Array<{
+  key: StickyColumnKey | "estoqueInicial";
+  rotulo: string;
+  ordem?: SortKey;
+  align: "left" | "right";
+  /** Cor do rótulo no cabeçalho (Excesso em rosa, redução em verde). */
+  corTh?: string;
+  titulo?: string;
+}> = [
+  { key: "codigo", rotulo: "Código", ordem: "codigo", align: "left" },
+  { key: "produto", rotulo: "Produto", ordem: "nomeProduto", align: "left" },
+  { key: "fornecedor", rotulo: "Fornecedor", ordem: "fornecedor", align: "left" },
+  { key: "comprador", rotulo: "Comprador", ordem: "comprador", align: "left" },
+  { key: "ultCompra", rotulo: "Últ. Compra", ordem: "dataUltimaCompra", align: "left" },
+  { key: "ultTransf", rotulo: "Últ. Transf.", ordem: "dataUltimaTransferencia", align: "left" },
+  { key: "diasEstoque", rotulo: "Dias Est.", ordem: "diasEstoque", align: "right" },
+  { key: "estoqueInicial", rotulo: "Est. Inicial", align: "right" },
+  { key: "estoqueTotal", rotulo: "Est. Total", ordem: "estoqueAtual", align: "right" },
+  { key: "estoqueIdeal", rotulo: "Est. Ideal", ordem: "estoqueIdeal", align: "right" },
+  { key: "estoqueLote", rotulo: "Est. Lote", ordem: "estoqueLote", align: "right" },
+  { key: "codLote", rotulo: "Cód. Lote", align: "left" },
+  { key: "vencimento", rotulo: "Vencimento", ordem: "vencimento", align: "left" },
+  { key: "vendaMedia", rotulo: "Vda. Média", ordem: "vendaMedia", align: "right" },
+  { key: "projMes", rotulo: "Proj. Mês", ordem: "qtdProjetadoMesAtual", align: "right" },
+  { key: "vdaM0", rotulo: "Vda. M-0", ordem: "qtdVendaMesAtual", align: "right" },
+  { key: "vdaM1", rotulo: "Vda. M-1", ordem: "qtdVendaMesAnterior", align: "right" },
+  { key: "vdaM2", rotulo: "Vda. M-2", ordem: "qtdVenda2MesesAnterior", align: "right" },
+  { key: "valorCusto", rotulo: "Vlr. Custo", ordem: "valorCusto", align: "right" },
+  { key: "precoMin", rotulo: "Preço Mín.", ordem: "precoPolitica", align: "right" },
+  { key: "excessoReais", rotulo: "Excesso", ordem: "excessoReais", align: "right", corTh: "text-rose-300" },
+  {
+    key: "reducaoExcesso",
+    rotulo: "↓ Excesso",
+    ordem: "reducaoExcesso",
+    align: "right",
+    corTh: "text-emerald-300",
+    titulo: "Quanto o excesso (R$) reduziu desde que o produto entrou no painel",
+  },
+];
+
+const FUNDO_MARCADA = LINHA_MARCADA_FUNDO;
+const FILETE_MARCADA = LINHA_MARCADA_FILETE;
+
 const panoramaChartConfig = {
   quantidade: {
     label: "Quantidade vendida",
@@ -288,22 +384,10 @@ const decimalFormatter = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 1,
 });
 
-function formatDateTime(timestamp: number | null) {
-  if (!timestamp) return "—";
-  return new Date(timestamp).toLocaleString("pt-BR");
-}
-
 function formatShortDate(isoDate: string) {
   const [year, month, day] = isoDate.split("-");
   if (!year || !month || !day) return isoDate;
   return `${day}/${month}`;
-}
-
-function formatDateBR(isoDate: string | null) {
-  if (!isoDate) return "—";
-  const [year, month, day] = isoDate.split("-");
-  if (!year || !month || !day) return isoDate;
-  return `${day}/${month}/${year}`;
 }
 
 /**
@@ -311,18 +395,11 @@ function formatDateBR(isoDate: string | null) {
  * Retorna: "vencido" | "proximo" | "ok" | null
  */
 function getVencimentoStatus(isoDate: string | null): "vencido" | "proximo" | "ok" | null {
-  if (!isoDate) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const vencimento = new Date(isoDate + "T00:00:00");
-  if (isNaN(vencimento.getTime())) return null;
-
-  if (vencimento < today) return "vencido";
-
-  const limiar = new Date(today);
-  limiar.setMonth(limiar.getMonth() + VENCIMENTO_PROXIMO_MESES);
-
-  if (vencimento <= limiar) return "proximo";
+  if (!isoDate || !ehDiaIso(isoDate)) return null;
+  /* Conta de CALENDÁRIO no dia de SP (shared/datas.ts): "AAAA-MM-DD" comparado como texto. */
+  const hoje = hojeSP();
+  if (isoDate < hoje) return "vencido";
+  if (isoDate <= somarMeses(hoje, VENCIMENTO_PROXIMO_MESES)) return "proximo";
   return "ok";
 }
 
@@ -358,28 +435,17 @@ function VencimentoBadge({ isoDate }: { isoDate: string | null }) {
  * - "vencida" → vermelho sólido (data já passou)
  * - "sem_prazo" → campanha sem data de fim definida
  */
-function getCampanhaStatus(campanhaFim: string | null): "ativa" | "urgente" | "vencida" | "sem_prazo" {
-  if (!campanhaFim) return "sem_prazo";
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const fim = new Date(campanhaFim + "T00:00:00");
-  if (isNaN(fim.getTime())) return "sem_prazo";
-
-  const diffMs = fim.getTime() - today.getTime();
-  const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffDays < 0) return "vencida";
-  if (diffDays <= 3) return "urgente";
-  return "ativa";
+function getCampanhaRemainingDays(campanhaFim: string | null): number | null {
+  if (!campanhaFim || !ehDiaIso(campanhaFim)) return null;
+  return diasEntre(hojeSP(), campanhaFim);
 }
 
-function getCampanhaRemainingDays(campanhaFim: string | null): number | null {
-  if (!campanhaFim) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const fim = new Date(campanhaFim + "T00:00:00");
-  if (isNaN(fim.getTime())) return null;
-  return Math.ceil((fim.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+function getCampanhaStatus(campanhaFim: string | null): "ativa" | "urgente" | "vencida" | "sem_prazo" {
+  const restantes = getCampanhaRemainingDays(campanhaFim);
+  if (restantes == null) return "sem_prazo";
+  if (restantes < 0) return "vencida";
+  if (restantes <= 3) return "urgente";
+  return "ativa";
 }
 
 function CampanhaBadge({ campanhaFim }: { campanhaFim: string | null }) {
@@ -398,11 +464,13 @@ function CampanhaBadge({ campanhaFim }: { campanhaFim: string | null }) {
     );
   }
 
-  if (status === "urgente") {
+  /* `remaining != null` sempre que o status é "urgente" (ambos vêm da mesma data), mas explicitar
+     tira o `number | null` da conta — e evita o "null dias" no title se a data vier quebrada. */
+  if (status === "urgente" && remaining != null) {
     return (
       <span
         className="ml-1.5 inline-flex items-center gap-0.5 rounded-full bg-red-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-red-700 align-middle animate-pulse"
-        title={`Campanha encerra em ${remaining} dia${remaining !== 1 ? "s" : ""}`}
+        title={`Campanha encerra em ${contar(remaining, "dia", "dias")}`}
       >
         <Megaphone className="h-2.5 w-2.5" />
         {remaining}d
@@ -445,6 +513,8 @@ export default function SuperestocadosDashboard() {
   // Filtro por comprador (multi-seleção; Set vazio = todos). Lente compartilhada Compradores.
   const [compradoresSel, setCompradoresSel] = useState<Set<string>>(new Set());
   const [searchTerm, setSearchTerm] = useState("");
+  /** Filtro por coluna (o funil do cabeçalho) — ver `shared/tabelaColunas.ts`. */
+  const [filtrosColuna, setFiltrosColuna] = useState<FiltroColunas>({});
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("diasEstoque");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
@@ -531,21 +601,7 @@ export default function SuperestocadosDashboard() {
       });
 
       // Download the file
-      const byteCharacters = atob(result.base64);
-      const byteNumbers = new Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
-      }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = result.filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      baixarBase64(result.base64, result.filename);
     } catch (err) {
       console.error("Export failed", err);
     } finally {
@@ -600,7 +656,41 @@ export default function SuperestocadosDashboard() {
     };
   }, [dashboard?.products]);
 
-  const filteredProducts = useMemo(() => {
+  /**
+   * Texto EXIBIDO das colunas **categóricas** — as únicas onde o funil é oferecido.
+   *
+   * ⚠️ Colunas contínuas (estoque, venda, valor, dias) ficam SEM filtro de propósito: numa base de
+   * milhares de produtos elas têm quase um valor distinto por linha, e uma lista de checkbox com
+   * 3.000 opções não é filtro, é rolagem. Ali o que serve é ordenar — que continua. Se o negócio
+   * pedir, o caminho é filtro por FAIXA (de/até), não checkbox.
+   */
+  const textoDaColuna = useCallback((p: DashboardProduct, key: string): string => {
+    switch (key) {
+      case "codigo":
+        return String(p.codigo);
+      case "produto":
+        return p.nomeProduto ?? "";
+      case "fornecedor":
+        return p.fornecedor ?? "";
+      case "comprador":
+        return p.comprador ?? "";
+      case "codLote":
+        return p.lote?.codLote ? String(p.lote.codLote) : "";
+      case "vencimento":
+        /* O MESMO texto da célula (VencimentoTag): "25/09/2026", nunca o dia anterior do fuso. */
+        return p.lote?.vencimentoLote ? formatarDataBr(p.lote.vencimentoLote) : "";
+      default:
+        return "";
+    }
+  }, []);
+
+  /** Colunas que oferecem o funil. Chave nova aqui = + 1 `case` no `textoDaColuna` acima. */
+  const COLUNAS_FILTRAVEIS = useMemo(
+    () => new Set(["codigo", "produto", "fornecedor", "comprador", "codLote", "vencimento"]),
+    [],
+  );
+
+  const produtosAntesDoFiltroColuna = useMemo(() => {
     const products = dashboard?.products ?? [];
 
     // Multi-seleção (união): nenhum tipo marcado = Unificado (todos); senão, OR dos tipos.
@@ -717,6 +807,16 @@ export default function SuperestocadosDashboard() {
     return sorted;
   }, [dashboard?.products, tiposSel, compradoresSel, searchTerm, sortKey, sortDirection]);
 
+  /**
+   * O que a grade mostra = base + filtro de coluna. Tudo que vem depois (seleção, KPIs do rodapé,
+   * paginação, export) lê daqui, então o que está na tela é o que é contado e exportado.
+   */
+  const filteredProducts = useMemo(
+    () => aplicarFiltrosColuna(produtosAntesDoFiltroColuna, filtrosColuna, textoDaColuna),
+    [produtosAntesDoFiltroColuna, filtrosColuna, textoDaColuna],
+  );
+  const colunasFiltradas = contarColunasFiltradas(filtrosColuna);
+
   // Seleção em lote (+ Shift para intervalos) — hook padrão do projeto. Seleciona sobre
   // todos os produtos filtrados (na ordem exibida), então o range do Shift respeita a tela.
   const selecao = useRangeSelection(filteredProducts.map((p) => p.id));
@@ -808,10 +908,69 @@ export default function SuperestocadosDashboard() {
     return Math.round((panorama.product.estoqueAtual / panoramaVendaMediaMensal) * 30);
   }, [panorama, panoramaVendaMediaMensal]);
 
-  const stickyColumns = useMemo(
-    () => buildStickyColumnLayout(getFrozenColumnKeys(tableViewportWidth)),
-    [tableViewportWidth],
+  /**
+   * Larguras PADRÃO = as do registro de colunas. O operador ajusta por arraste e o navegador
+   * lembra (`useLarguraColunas`); o layout das congeladas recebe as larguras EM VIGOR, então o
+   * `left` de cada coluna seguinte se recalcula sozinho — sem isso, esticar a 3ª coluna faria a
+   * 4ª ficar por cima dela.
+   */
+  const larguraPadrao = useMemo<LarguraColunas>(() => {
+    const p: LarguraColunas = {};
+    for (const [key, def] of Object.entries(STICKY_COLUMNS)) p[key] = def.width;
+    return p;
+  }, []);
+  /* Código e Produto identificam a linha e abrem o bloco congelado: ficam FIXOS no início. */
+  const col = useLarguraColunas("superestocados", larguraPadrao, {
+    fixas: ["codigo", "produto"],
+    rotulos: Object.fromEntries(COLUNAS_SUPER.map((c) => [c.key, c.rotulo])),
+  });
+  const exibidas = col.grade.ordenar(COLUNAS_SUPER);
+
+  /*
+    Assistente de IA na pilha flutuante do portal (ver `AcoesFlutuantes`). É declarado por ESTA
+    tela, e não globalmente, porque ele responde sobre os dados de UMA região — fora daqui não
+    teria sobre o que falar. Na visão unificada nem é oferecido, pelo mesmo motivo de sempre:
+    responderia sobre uma região enquanto a tela mostra as duas.
+  */
+  useAcaoFlutuante(
+    activeRegion === "UNIFICADO"
+      ? null
+      : {
+          id: "ia-superestocados",
+          rotulo: "Assistente de Superestocados",
+          ordem: 30,
+          icone: <Sparkles size={20} />,
+          classe: "bg-slate-800 text-white hover:bg-slate-700",
+          desabilitadaPorque: IA_EM_DESENVOLVIMENTO ? "em desenvolvimento" : undefined,
+        },
   );
+
+  const stickyColumns = useMemo(
+    /* Largura DECLARADA (a escolha do operador manda). O `left` não vem daqui: é medido, em
+       `col.offsetReal` — ver `getColumnStyle`. Realimentar a largura medida como declarada criaria
+       um ponto fixo, e o encolher voltaria sozinho ao tamanho esticado. */
+    /* O bloco congelado são as N PRIMEIRAS colunas na ordem do operador (N pela largura da tela):
+       mover uma coluna para o início a congela junto. O `left` é medido, então vale em qualquer ordem. */
+    () => {
+      const n = getFrozenColumnKeys(tableViewportWidth).length;
+      const naOrdem = exibidas.map((c) => c.key).filter((k): k is StickyColumnKey => k !== "estoqueInicial");
+      return buildStickyColumnLayout(naOrdem.slice(0, n), col.larguras);
+    },
+    [tableViewportWidth, col.larguras, exibidas],
+  );
+
+  /**
+   * Props de uma célula: o `data-coluna` (que o arraste usa para pintar ao vivo, sem passar pelo
+   * React a cada pixel) + o `style` de sempre. Substituiu o `{...propsDaCelula(...)}` solto em
+   * todas as ~40 células — assim nenhuma fica de fora do redimensionamento por esquecimento.
+   */
+  function propsDaCelula(columnKey: StickyColumnKey, backgroundColor?: string) {
+    return {
+      [ATRIBUTO_COLUNA]: columnKey,
+      [ATRIBUTO_DESTAQUE]: col.grade.corDe(columnKey),
+      style: getColumnStyle(columnKey, backgroundColor),
+    };
+  }
 
   function getColumnStyle(columnKey: StickyColumnKey, backgroundColor?: string): CSSProperties {
     const column = stickyColumns[columnKey];
@@ -820,7 +979,10 @@ export default function SuperestocadosDashboard() {
       minWidth: column.width,
       width: column.width,
       maxWidth: column.sticky ? column.width : undefined,
-      left: column.sticky ? column.left : undefined,
+      /* `left` MEDIDO quando há medição: igual à posição natural da coluna, o sticky prende no
+         lugar e nunca empurra a seguinte (o vão). A soma calculada fica só como reserva do
+         primeiro render, antes de a tabela existir no DOM. */
+      left: column.sticky ? (col.offsetReal[columnKey] ?? column.left) : undefined,
       backgroundColor,
       boxShadow: column.sticky
         ? "1px 0 0 rgba(226,232,240,0.95), 10px 0 24px -18px rgba(15,23,42,0.28)"
@@ -831,27 +993,185 @@ export default function SuperestocadosDashboard() {
     };
   }
 
+  /**
+   * Cabeçalho padrão da grade: ordenar + (quando categórica) filtrar + redimensionar.
+   *
+   * `colunaKey` é a coluna da GRADE (largura/filtro) e `nextSortKey` é o campo de ORDENAÇÃO — os
+   * dois divergem em várias colunas aqui (a coluna "produto" ordena por `nomeProduto`), por isso
+   * são parâmetros separados.
+   */
   function renderSortableHeader(
     label: string,
     nextSortKey: SortKey,
     align: "left" | "right" = "left",
+    colunaKey?: StickyColumnKey,
   ) {
     return (
-      <SortableHeader
-        label={label}
-        active={sortKey === nextSortKey}
-        direction={sortDirection}
-        onSort={() => handleSortChange(nextSortKey)}
+      <ColunaCabecalho
+        coluna={colunaKey ?? nextSortKey}
+        rotulo={label}
         align={align}
+        arraste={colunaKey ? col.arraste : undefined}
+        grade={colunaKey ? col.grade : undefined}
+        ordem={{
+          ativa: sortKey === nextSortKey,
+          direcao: sortDirection,
+          onOrdenar: () => handleSortChange(nextSortKey),
+        }}
+        filtro={
+          colunaKey && COLUNAS_FILTRAVEIS.has(colunaKey)
+            ? {
+                linhas: produtosAntesDoFiltroColuna,
+                valorDe: (p) => textoDaColuna(p, colunaKey),
+                valorDaColuna: textoDaColuna,
+                filtros: filtrosColuna,
+                onChange: setFiltrosColuna,
+              }
+            : undefined
+        }
       />
     );
+  }
+
+  /**
+   * Uma célula da grade (classe, dica, clique e conteúdo) — desenhada na ordem do operador. As
+   * congeladas recebem `sticky` e o fundo pelo `propsDaCelula`, como antes.
+   */
+  function celulaSuper(
+    key: (typeof COLUNAS_SUPER)[number]["key"],
+    product: (typeof filteredProducts)[number],
+    m: { estoqueIdeal: number; excessoReais: number; reducaoExcesso: number | null },
+  ): { classe?: string; titulo?: string; onClick?: () => void; conteudo: React.ReactNode } {
+    switch (key) {
+      case "codigo":
+        return {
+          classe: "px-2 font-medium text-slate-900",
+          conteudo: (
+            <div className="flex items-center">
+              {product.codigo}
+              <SemVendaBadge diasSemVenda={product.diasSemVenda} />
+            </div>
+          ),
+        };
+      case "produto":
+        return {
+          classe: "cursor-pointer px-2 transition-colors hover:bg-blue-50",
+          onClick: () => setSelectedProductId(product.id),
+          conteudo: (
+            <div className="flex items-center gap-1" style={{ maxWidth: stickyColumns.produto.width }}>
+              <span className="min-w-0 truncate font-medium leading-tight text-blue-700 hover:underline" title={product.nomeProduto}>
+                {product.nomeProduto}
+              </span>
+              {product.statusCampanha === "em_campanha" && (
+                <span className="shrink-0">
+                  <CampanhaBadge campanhaFim={product.campanhaFim} />
+                </span>
+              )}
+            </div>
+          ),
+        };
+      case "fornecedor":
+        return {
+          classe: "px-2 text-slate-600",
+          conteudo: (
+            <span className="block truncate" style={{ maxWidth: stickyColumns.fornecedor.width }} title={product.fornecedor}>
+              {product.fornecedor}
+            </span>
+          ),
+        };
+      case "comprador":
+        return {
+          classe: "px-2 text-slate-600",
+          conteudo: (
+            <span className="block truncate" style={{ maxWidth: stickyColumns.comprador.width }} title={product.comprador ?? "Não atribuído"}>
+              {product.comprador ?? <span className="text-slate-400">—</span>}
+            </span>
+          ),
+        };
+      case "ultCompra":
+        return {
+          classe: "px-2.5 text-left text-slate-600",
+          conteudo: product.dataUltimaCompra ? formatarDataBr(product.dataUltimaCompra) : "—",
+        };
+      case "ultTransf":
+        return {
+          classe: "px-2.5 text-left text-slate-600",
+          conteudo: product.dataUltimaTransferencia ? formatarDataBr(product.dataUltimaTransferencia) : "—",
+        };
+      case "diasEstoque":
+        return { classe: "px-2 text-right font-semibold text-slate-900", conteudo: integerFormatter.format(product.diasEstoque) };
+      case "estoqueInicial":
+        return { conteudo: integerFormatter.format(product.estoqueInicial) };
+      case "estoqueTotal":
+        return { classe: "px-2.5 text-right text-slate-600", conteudo: integerFormatter.format(product.estoqueAtual) };
+      case "estoqueIdeal":
+        return {
+          classe: "px-2.5 text-right text-slate-700",
+          conteudo: integerFormatter.format(
+            product.statusCampanha === "em_campanha" && product.estoqueIdealCongelado != null ? product.estoqueIdealCongelado : m.estoqueIdeal,
+          ),
+        };
+      case "estoqueLote":
+        return { classe: "px-2.5 text-right text-slate-600", conteudo: product.lote ? integerFormatter.format(product.lote.estoqueLote) : "—" };
+      case "codLote":
+        return {
+          classe: "px-2.5 text-slate-600",
+          conteudo: (
+            <span className="block truncate font-mono text-[10px]" style={{ maxWidth: stickyColumns.codLote.width }} title={product.lote?.codLote ?? undefined}>
+              {product.lote?.codLote ?? "—"}
+            </span>
+          ),
+        };
+      case "vencimento":
+        return { classe: "px-2.5", conteudo: <VencimentoBadge isoDate={product.lote?.vencimentoLote ?? null} /> };
+      case "vendaMedia":
+        return { classe: "px-2.5 text-right text-slate-600", conteudo: decimalFormatter.format(product.vendaMedia) };
+      case "projMes":
+        return { classe: "px-2.5 text-right text-slate-600", conteudo: integerFormatter.format(product.qtdProjetadoMesAtual) };
+      case "vdaM0":
+        return { classe: "px-2.5 text-right text-slate-600", conteudo: integerFormatter.format(product.qtdVendaMesAtual) };
+      case "vdaM1":
+        return { classe: "px-2.5 text-right text-slate-600", conteudo: integerFormatter.format(product.qtdVendaMesAnterior) };
+      case "vdaM2":
+        return { classe: "px-2.5 text-right text-slate-600", conteudo: integerFormatter.format(product.qtdVenda2MesesAnterior) };
+      case "valorCusto":
+        return {
+          classe: "px-2.5 text-right text-slate-600",
+          conteudo: product.valorCusto === null ? "—" : currencyFormatter.format(product.valorCusto),
+        };
+      case "precoMin":
+        return {
+          classe: "px-2.5 text-right text-slate-600",
+          conteudo: product.precoPolitica === null ? "—" : currencyFormatter.format(product.precoPolitica),
+        };
+      case "excessoReais":
+        return {
+          classe: "px-2.5 text-right font-bold text-rose-700",
+          conteudo: m.excessoReais > 0 ? currencyFormatter.format(m.excessoReais) : "—",
+        };
+      case "reducaoExcesso":
+        return {
+          classe: cn(
+            "px-2.5 text-right font-semibold tabular-nums",
+            m.reducaoExcesso == null ? "text-slate-400" : m.reducaoExcesso >= 0 ? "text-emerald-600" : "text-rose-600",
+          ),
+          titulo:
+            product.excessoEntradaReais != null
+              ? `Entrou com ${currencyFormatter.format(product.excessoEntradaReais)} de excesso${product.diasEstoqueEntrada != null ? ` e ${product.diasEstoqueEntrada} dias de estoque` : ""}`
+              : "Sem snapshot de entrada (entra no próximo ciclo)",
+          conteudo:
+            m.reducaoExcesso == null ? "—" : m.reducaoExcesso >= 0 ? `↓ ${m.reducaoExcesso.toFixed(0)}%` : `${m.reducaoExcesso.toFixed(0)}%`,
+        };
+      default:
+        return { conteudo: null };
+    }
   }
 
   /* ─── Render ─── */
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-4")}>
         {/* Header */}
         <PanelHeader
           onBack={() => setLocation("/negocios/estoque")}
@@ -1136,7 +1456,7 @@ export default function SuperestocadosDashboard() {
               <MultiSelectFilter
                 icon={<Users className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
                 label="Comprador"
-                pluralize={(n) => `${n} comprador${n > 1 ? "es" : ""}`}
+                pluralize={(n) => contar(n, "comprador", "compradores")}
                 options={dashboard?.compradores ?? []}
                 selected={compradoresSel}
                 onToggle={toggleComprador}
@@ -1186,8 +1506,22 @@ export default function SuperestocadosDashboard() {
               </div>
             ) : (
               <>
+              <EstadoDaGrade
+                colunasFiltradas={colunasFiltradas}
+                onLimparFiltros={() => setFiltrosColuna({})}
+                larguraAjustada={col.ajustada}
+                onRestaurarLarguras={col.restaurarTudo}
+                grade={col.grade}
+                filtros={filtrosColuna}
+                className="mb-2 px-1"
+              />
               <div
-                ref={tableViewportRef}
+                /* Duas refs no mesmo nó: o viewport (que mede a largura para decidir quantas
+                   colunas congelar) e a medição de largura por coluna do `useLarguraColunas`. */
+                ref={(el) => {
+                  tableViewportRef.current = el;
+                  col.refDaTabela(el);
+                }}
                 className={cn(DATA_TABLE_SHELL, "max-h-[70vh] isolate")}
               >
                 <table className={DATA_TABLE_EL}>
@@ -1206,136 +1540,44 @@ export default function SuperestocadosDashboard() {
                           title="Selecionar todos"
                         />
                       </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-left text-white", stickyColumns.codigo.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("codigo", "#0f172a")}
-                      >
-                        {renderSortableHeader("Código", "codigo")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-left text-white", stickyColumns.produto.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("produto", "#0f172a")}
-                      >
-                        {renderSortableHeader("Produto", "nomeProduto")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-left text-white", stickyColumns.fornecedor.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("fornecedor", "#0f172a")}
-                      >
-                        {renderSortableHeader("Fornecedor", "fornecedor")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-left text-white", stickyColumns.comprador?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("comprador", "#0f172a")}
-                      >
-                        {renderSortableHeader("Comprador", "comprador")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-left text-white", stickyColumns.ultCompra?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("ultCompra", "#0f172a")}
-                      >
-                        {renderSortableHeader("Últ. Compra", "dataUltimaCompra")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-left text-white", stickyColumns.ultTransf?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("ultTransf", "#0f172a")}
-                      >
-                        {renderSortableHeader("Últ. Transf.", "dataUltimaTransferencia")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.diasEstoque.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("diasEstoque", "#0f172a")}
-                      >
-                        {renderSortableHeader("Dias Est.", "diasEstoque", "right")}
-                      </th>
-                      <th className="sticky top-0 z-30 min-w-[70px] bg-slate-900 px-2 py-2 text-right text-white">
-                        <span className="text-xs font-semibold">Est. Inicial</span>
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.estoqueTotal.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("estoqueTotal", "#0f172a")}
-                      >
-                        {renderSortableHeader("Est. Total", "estoqueAtual", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.estoqueIdeal?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("estoqueIdeal", "#0f172a")}
-                      >
-                        {renderSortableHeader("Est. Ideal", "estoqueIdeal", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.estoqueLote?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("estoqueLote", "#0f172a")}
-                      >
-                        {renderSortableHeader("Est. Lote", "estoqueLote", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-left text-white", stickyColumns.codLote.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("codLote", "#0f172a")}
-                      >
-                        Cód. Lote
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-left text-white", stickyColumns.vencimento.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("vencimento", "#0f172a")}
-                      >
-                        {renderSortableHeader("Vencimento", "vencimento")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.vendaMedia.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("vendaMedia", "#0f172a")}
-                      >
-                        {renderSortableHeader("Vda. Média", "vendaMedia", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.projMes?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("projMes", "#0f172a")}
-                      >
-                        {renderSortableHeader("Proj. Mês", "qtdProjetadoMesAtual", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.vdaM0?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("vdaM0", "#0f172a")}
-                      >
-                        {renderSortableHeader("Vda. M-0", "qtdVendaMesAtual", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.vdaM1?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("vdaM1", "#0f172a")}
-                      >
-                        {renderSortableHeader("Vda. M-1", "qtdVendaMesAnterior", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.vdaM2?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("vdaM2", "#0f172a")}
-                      >
-                        {renderSortableHeader("Vda. M-2", "qtdVenda2MesesAnterior", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.valorCusto.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("valorCusto", "#0f172a")}
-                      >
-                        {renderSortableHeader("Vlr. Custo", "valorCusto", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-white", stickyColumns.precoMin?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("precoMin", "#0f172a")}
-                      >
-                        {renderSortableHeader("Preço Mín.", "precoPolitica", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-rose-300", stickyColumns.excessoReais?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("excessoReais", "#0f172a")}
-                      >
-                        {renderSortableHeader("Excesso", "excessoReais", "right")}
-                      </th>
-                      <th
-                        className={cn("sticky top-0 px-2 py-2 text-right text-emerald-300", stickyColumns.reducaoExcesso?.sticky ? "z-[50]" : "z-30")}
-                        style={getColumnStyle("reducaoExcesso", "#0f172a")}
-                        title="Quanto o excesso (R$) reduziu desde que o produto entrou no painel"
-                      >
-                        {renderSortableHeader("↓ Excesso", "reducaoExcesso", "right")}
-                      </th>
+                      {exibidas.map((c) =>
+                        c.key === "estoqueInicial" ? (
+                          <th key={c.key} className="sticky top-0 z-30 min-w-[70px] bg-slate-900 px-2 py-2 text-right text-white">
+                            <span className="text-xs font-semibold">{c.rotulo}</span>
+                          </th>
+                        ) : (
+                          <th
+                            key={c.key}
+                            className={cn(
+                              "sticky top-0 px-2 py-2",
+                              c.align === "right" ? "text-right" : "text-left",
+                              c.corTh ?? "text-white",
+                              stickyColumns[c.key].sticky ? "z-[50]" : "z-30",
+                            )}
+                            {...propsDaCelula(c.key, "#0f172a")}
+                            title={c.titulo}
+                          >
+                            {c.ordem ? (
+                              renderSortableHeader(c.rotulo, c.ordem, c.align, c.key)
+                            ) : (
+                              /* Cód. Lote não ordena (o lote não tem ordem útil), mas filtra e redimensiona. */
+                              <ColunaCabecalho
+                                coluna={c.key}
+                                rotulo={c.rotulo}
+                                arraste={col.arraste}
+                                grade={col.grade}
+                                filtro={{
+                                  linhas: produtosAntesDoFiltroColuna,
+                                  valorDe: (p) => textoDaColuna(p, c.key),
+                                  valorDaColuna: textoDaColuna,
+                                  filtros: filtrosColuna,
+                                  onChange: setFiltrosColuna,
+                                }}
+                              />
+                            )}
+                          </th>
+                        ),
+                      )}
 
                       {[...(dashboard?.recentDates ?? [])].reverse().map((date) => (
                         <th
@@ -1357,9 +1599,12 @@ export default function SuperestocadosDashboard() {
                       const rowBackground = index % 2 === 0 ? "#ffffff" : "#f8fafc";
                       const hasAlert = product.diasSemVenda >= DIAS_SEM_VENDA_ALERTA;
                       const vencStatus = getVencimentoStatus(product.lote?.vencimentoLote ?? null);
-                      const rowHighlight = hasAlert || vencStatus === "vencido"
-                        ? index % 2 === 0 ? "#fef9ee" : "#fef3cd"
-                        : rowBackground;
+                      const marcada = selecao.isSelected(product.id);
+                      const rowHighlight = marcada
+                        ? FUNDO_MARCADA
+                        : hasAlert || vencStatus === "vencido"
+                          ? index % 2 === 0 ? "#fef9ee" : "#fef3cd"
+                          : rowBackground;
 
                       const { estoqueIdeal, excessoReais, reducaoExcesso } = calcularMetricasProduto(product);
 
@@ -1367,245 +1612,50 @@ export default function SuperestocadosDashboard() {
                         <tr
                           key={product.id}
                           className={cn(
-                            "border-b border-slate-100 transition-colors hover:bg-slate-50",
+                            "border-b border-slate-100 transition-colors",
                             !hasAlert && !vencStatus?.startsWith("venc") && (index % 2 === 0 ? "bg-white" : "bg-slate-50/50"),
+                            /* As colunas de venda por data não levam fundo inline (não passam pelo
+                               `propsDaCelula`), então quem as pinta é a própria linha — sem isto a
+                               marcação pararia no meio da grade. E linha marcada não reage ao
+                               hover: o cinza por cima do teal só faria a marcação piscar. */
+                            marcada ? LINHA_MARCADA_CLASSE : "hover:bg-slate-50",
                           )}
                         >
                           <td
                             className="sticky left-0 z-[25] border-b border-slate-100 px-1.5 py-2 text-center"
-                            style={{ backgroundColor: rowHighlight, width: SELECTION_COLUMN_WIDTH, minWidth: SELECTION_COLUMN_WIDTH, boxShadow: "1px 0 0 rgba(226,232,240,0.95)", willChange: "transform", backfaceVisibility: "hidden", transform: "translateZ(0)" }}
+                            style={{ backgroundColor: rowHighlight, width: SELECTION_COLUMN_WIDTH, minWidth: SELECTION_COLUMN_WIDTH, boxShadow: marcada ? `${FILETE_MARCADA}, 1px 0 0 rgba(226,232,240,0.95)` : "1px 0 0 rgba(226,232,240,0.95)", willChange: "transform", backfaceVisibility: "hidden", transform: "translateZ(0)" }}
                           >
                             <input
                               type="checkbox"
                               checked={selecao.isSelected(product.id)}
                               onChange={() => {}}
+                              onMouseDown={semSelecaoDeTexto}
                               onClick={(e) => selecao.toggle(product.id, e.shiftKey)}
                               className="h-3.5 w-3.5 cursor-pointer rounded accent-teal-500"
                               title="Shift+clique seleciona o intervalo"
                             />
                           </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2 py-2 font-medium text-slate-900",
-                              stickyColumns.codigo.sticky && "sticky z-[20]",
-                            )}
-                            style={getColumnStyle("codigo", rowHighlight)}
-                          >
-                            <div className="flex items-center">
-                              {product.codigo}
-                              <SemVendaBadge diasSemVenda={product.diasSemVenda} />
-                            </div>
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2 py-2 cursor-pointer hover:bg-blue-50 transition-colors",
-                              stickyColumns.produto.sticky && "sticky z-[20]",
-                            )}
-                            style={getColumnStyle("produto", rowHighlight)}
-                            onClick={() => setSelectedProductId(product.id)}
-                          >
-                            <div className="flex items-center gap-1" style={{ maxWidth: stickyColumns.produto.width }}>
-                              <span
-                                className="min-w-0 truncate font-medium text-blue-700 leading-tight hover:underline"
-                                title={product.nomeProduto}
+                          {exibidas.map((c) => {
+                            const cel = celulaSuper(c.key, product, { estoqueIdeal, excessoReais, reducaoExcesso });
+                            if (c.key === "estoqueInicial") {
+                              return (
+                                <td key={c.key} className="border-b border-slate-100 px-2.5 py-2 text-right text-slate-500" style={{ backgroundColor: rowHighlight }}>
+                                  {cel.conteudo}
+                                </td>
+                              );
+                            }
+                            return (
+                              <td
+                                key={c.key}
+                                className={cn("border-b border-slate-100 py-2", cel.classe, stickyColumns[c.key].sticky && "sticky z-[20]")}
+                                {...propsDaCelula(c.key, rowHighlight)}
+                                title={cel.titulo}
+                                onClick={cel.onClick}
                               >
-                                {product.nomeProduto}
-                              </span>
-                              {product.statusCampanha === "em_campanha" && (
-                                <span className="shrink-0">
-                                  <CampanhaBadge campanhaFim={product.campanhaFim} />
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2 py-2 text-slate-600",
-                              stickyColumns.fornecedor.sticky && "sticky z-[20]",
-                            )}
-                            style={getColumnStyle("fornecedor", rowHighlight)}
-                          >
-                            <span
-                              className="block truncate"
-                              style={{ maxWidth: stickyColumns.fornecedor.width }}
-                              title={product.fornecedor}
-                            >
-                              {product.fornecedor}
-                            </span>
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2 py-2 text-slate-600",
-                              stickyColumns.comprador?.sticky && "sticky z-[20]",
-                            )}
-                            style={getColumnStyle("comprador", rowHighlight)}
-                          >
-                            <span
-                              className="block truncate"
-                              style={{ maxWidth: stickyColumns.comprador.width }}
-                              title={product.comprador ?? "Não atribuído"}
-                            >
-                              {product.comprador ?? <span className="text-slate-400">—</span>}
-                            </span>
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-left text-slate-600",
-                              stickyColumns.ultCompra?.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("ultCompra", rowHighlight)}
-                          >
-                            {product.dataUltimaCompra ? formatDateBR(product.dataUltimaCompra) : "—"}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-left text-slate-600",
-                              stickyColumns.ultTransf?.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("ultTransf", rowHighlight)}
-                          >
-                            {product.dataUltimaTransferencia ? formatDateBR(product.dataUltimaTransferencia) : "—"}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2 py-2 text-right font-semibold text-slate-900",
-                              stickyColumns.diasEstoque.sticky && "sticky z-[20]",
-                            )}
-                            style={getColumnStyle("diasEstoque", rowHighlight)}
-                          >
-                            {integerFormatter.format(product.diasEstoque)}
-                          </td>
-                          <td className="border-b border-slate-100 px-2.5 py-2 text-right text-slate-500" style={{ backgroundColor: rowHighlight }}>
-                            {integerFormatter.format(product.estoqueInicial)}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.estoqueTotal.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("estoqueTotal", rowHighlight)}
-                          >
-                            {integerFormatter.format(product.estoqueAtual)}
-                          </td>
-                          <td
-                            className={cn("border-b border-slate-100 px-2.5 py-2 text-right text-slate-700", stickyColumns.estoqueIdeal?.sticky && "sticky z-20")}
-                            style={getColumnStyle("estoqueIdeal", rowHighlight)}
-                          >
-                            {integerFormatter.format(product.statusCampanha === "em_campanha" && product.estoqueIdealCongelado != null ? product.estoqueIdealCongelado : estoqueIdeal)}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.estoqueLote.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("estoqueLote", rowHighlight)}
-                          >
-                            {product.lote ? integerFormatter.format(product.lote.estoqueLote) : "—"}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-slate-600",
-                              stickyColumns.codLote.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("codLote", rowHighlight)}
-                          >
-                            <span
-                              className="block truncate font-mono text-[10px]"
-                              style={{ maxWidth: stickyColumns.codLote.width }}
-                              title={product.lote?.codLote ?? undefined}
-                            >
-                              {product.lote?.codLote ?? "—"}
-                            </span>
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2",
-                              stickyColumns.vencimento.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("vencimento", rowHighlight)}
-                          >
-                            <VencimentoBadge isoDate={product.lote?.vencimentoLote ?? null} />
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.vendaMedia.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("vendaMedia", rowHighlight)}
-                          >
-                            {decimalFormatter.format(product.vendaMedia)}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.projMes?.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("projMes", rowHighlight)}
-                          >
-                            {integerFormatter.format(product.qtdProjetadoMesAtual)}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.vdaM0?.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("vdaM0", rowHighlight)}
-                          >
-                            {integerFormatter.format(product.qtdVendaMesAtual)}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.vdaM1?.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("vdaM1", rowHighlight)}
-                          >
-                            {integerFormatter.format(product.qtdVendaMesAnterior)}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.vdaM2?.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("vdaM2", rowHighlight)}
-                          >
-                            {integerFormatter.format(product.qtdVenda2MesesAnterior)}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.valorCusto.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("valorCusto", rowHighlight)}
-                          >
-                            {product.valorCusto === null ? "—" : currencyFormatter.format(product.valorCusto)}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right text-slate-600",
-                              stickyColumns.precoMin?.sticky && "sticky z-20",
-                            )}
-                            style={getColumnStyle("precoMin", rowHighlight)}
-                          >
-                            {product.precoPolitica === null ? "—" : currencyFormatter.format(product.precoPolitica)}
-                          </td>
-                          <td
-                            className={cn("border-b border-slate-100 px-2.5 py-2 text-right text-rose-700 font-bold", stickyColumns.excessoReais?.sticky && "sticky z-20")}
-                            style={getColumnStyle("excessoReais", rowHighlight)}
-                          >
-                            {excessoReais > 0 ? currencyFormatter.format(excessoReais) : "—"}
-                          </td>
-                          <td
-                            className={cn(
-                              "border-b border-slate-100 px-2.5 py-2 text-right font-semibold tabular-nums",
-                              stickyColumns.reducaoExcesso?.sticky && "sticky z-20",
-                              reducaoExcesso == null ? "text-slate-400" : reducaoExcesso >= 0 ? "text-emerald-600" : "text-rose-600",
-                            )}
-                            style={getColumnStyle("reducaoExcesso", rowHighlight)}
-                            title={product.excessoEntradaReais != null ? `Entrou com ${currencyFormatter.format(product.excessoEntradaReais)} de excesso${product.diasEstoqueEntrada != null ? ` e ${product.diasEstoqueEntrada} dias de estoque` : ""}` : "Sem snapshot de entrada (entra no próximo ciclo)"}
-                          >
-                            {reducaoExcesso == null ? "—" : reducaoExcesso >= 0 ? `↓ ${reducaoExcesso.toFixed(0)}%` : `${reducaoExcesso.toFixed(0)}%`}
-                          </td>
+                                {cel.conteudo}
+                              </td>
+                            );
+                          })}
 
                           {[...(dashboard?.recentDates ?? [])].reverse().map((date) => {
                             const quantity = product.vendasRecentes[date] ?? 0;
@@ -1757,7 +1807,7 @@ export default function SuperestocadosDashboard() {
                 const d = permanenciaQuery.data;
                 const atual = d.atual;
                 const fmt = (v: string | number | Date | null | undefined) =>
-                  v ? new Date(v).toLocaleDateString("pt-BR") : "—";
+                  formatarDataBr(typeof v === "string" && !ehDiaIso(v) ? new Date(v) : v);
                 const fechadas = d.passagens.filter((p) => p.saiuEm);
                 return (
                   <div className="rounded-xl bg-white/5 p-4 ring-1 ring-white/10 space-y-3">
@@ -1772,7 +1822,11 @@ export default function SuperestocadosDashboard() {
                       </div>
                       <div>
                         <p className="text-[10px] text-slate-400">Tempo no painel</p>
-                        <p className="text-sm font-medium">{atual?.diasNoPainel != null ? `${atual.diasNoPainel} dia(s)` : "—"}</p>
+                        <p className="text-sm font-medium">
+                          {atual?.diasNoPainel != null
+                            ? contar(atual.diasNoPainel, "dia", "dias")
+                            : "—"}
+                        </p>
                       </div>
                       <div>
                         <p className="text-[10px] text-slate-400">Transf. recebida</p>
@@ -1786,7 +1840,8 @@ export default function SuperestocadosDashboard() {
                     <p className="text-xs text-slate-300">
                       {d.totalPassagens <= 1
                         ? "1ª vez no painel."
-                        : `${d.totalPassagens}ª passagem — já esteve no painel ${fechadas.length} vez(es) antes.`}
+                        : `${d.totalPassagens}ª passagem — já esteve no painel ` +
+                          `${contar(fechadas.length, "vez", "vezes")} antes.`}
                     </p>
                     {fechadas.length > 0 && (
                       <div className="space-y-1">
@@ -1907,9 +1962,9 @@ export default function SuperestocadosDashboard() {
                       <div className="flex items-center gap-2 text-[10px] text-slate-400">
                         <Calendar className="h-3 w-3" />
                         <span>
-                          {panorama.product.campanhaInicio ? formatDateBR(panorama.product.campanhaInicio) : "Início n/d"}
+                          {panorama.product.campanhaInicio ? formatarDataBr(panorama.product.campanhaInicio) : "Início n/d"}
                           {" → "}
-                          {panorama.product.campanhaFim ? formatDateBR(panorama.product.campanhaFim) : "Sem prazo"}
+                          {panorama.product.campanhaFim ? formatarDataBr(panorama.product.campanhaFim) : "Sem prazo"}
                         </span>
                       </div>
                     )}
@@ -2116,15 +2171,15 @@ export default function SuperestocadosDashboard() {
                                 {(hist.dataInicio || hist.dataFim) && (
                                   <span className="flex items-center gap-1">
                                     <Calendar className="h-2.5 w-2.5" />
-                                    {hist.dataInicio ? formatDateBR(hist.dataInicio) : "?"}
+                                    {hist.dataInicio ? formatarDataBr(hist.dataInicio) : "?"}
                                     {" → "}
-                                    {hist.dataFim ? formatDateBR(hist.dataFim) : "?"}
+                                    {hist.dataFim ? formatarDataBr(hist.dataFim) : "?"}
                                   </span>
                                 )}
                                 {hist.finalizadoEm && (
                                   <span className="flex items-center gap-1">
                                     <Clock className="h-2.5 w-2.5" />
-                                    Finalizada em {new Date(hist.finalizadoEm).toLocaleDateString("pt-BR")}
+                                    Finalizada em {formatarDataBr(new Date(hist.finalizadoEm))}
                                   </span>
                                 )}
                               </div>
@@ -2171,7 +2226,7 @@ export default function SuperestocadosDashboard() {
                                   {(vencStatus === "vencido" || vencStatus === "proximo") && (
                                     <AlertTriangle className="h-3 w-3" />
                                   )}
-                                  {formatDateBR(lote.vencimentoLote)}
+                                  {formatarDataBr(lote.vencimentoLote)}
                                 </span>
                               </td>
                             </tr>
@@ -2261,7 +2316,7 @@ export default function SuperestocadosDashboard() {
                   </div>
                   <div className="flex justify-between">
                     <span>Última Atualização</span>
-                    <strong className="text-right text-white">{formatDateTime(panorama.product.ultimaAtualizacaoMs)}</strong>
+                    <strong className="text-right text-white">{formatarDataHoraBr(panorama.product.ultimaAtualizacaoMs)}</strong>
                   </div>
                 </div>
               </div>
@@ -2271,8 +2326,11 @@ export default function SuperestocadosDashboard() {
         </DialogContent>
       </Dialog>
       {/* O chat de IA consulta dados de UMA região; oculto na visão unificada
-          para não responder sobre uma região enquanto a tela mostra as duas. */}
-      {activeRegion !== "UNIFICADO" && <SuperestocadosAIChat region={activeRegion} />}
+          para não responder sobre uma região enquanto a tela mostra as duas.
+          ⏸️ Parado enquanto `IA_EM_DESENVOLVIMENTO` — ver a declaração da ação flutuante acima. */}
+      {!IA_EM_DESENVOLVIMENTO && activeRegion !== "UNIFICADO" && (
+        <SuperestocadosAIChat region={activeRegion} />
+      )}
     </div>
   );
 }

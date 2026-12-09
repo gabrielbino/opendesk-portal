@@ -2,19 +2,24 @@ import { useEffect, useState } from "react";
 import { useMemo } from "react";
 import { AlertTriangle, CalendarDays, Pencil, X } from "lucide-react";
 
+import { contar } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogClose,
+  DialogComRodape,
   DialogContent,
+  DialogCorpo,
   DialogDescription,
   DialogHeader,
+  DialogRodapeAlvo,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { formatarDuracaoMin } from "@shared/monitorArquivos";
 import CaminhoForm from "./CaminhoForm";
+import CaminhoResumo from "./CaminhoResumo";
 import { StatusBadge } from "./statusVisual";
 import type { PainelItem } from "./types";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -24,6 +29,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
  * quem tem permissão vê o lápis "Editar" no cabeçalho, que libera os campos (mesmo modal).
  * Salvar/Excluir vêm do CaminhoForm (edição). Mobile-first.
  */
+/** Cada bloco da visualização é uma seção; a linha entre elas sai do `divide-y` do pai. */
+const SECAO = "py-5 first:pt-0 last:pb-0";
+
 export interface CaminhoDetalheModalProps {
   item: PainelItem | null;
   onClose: () => void;
@@ -40,14 +48,23 @@ export default function CaminhoDetalheModal({ item, onClose, podeGerenciar, onCh
 
   return (
     <Dialog open={item !== null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-2xl flex-col gap-0 overflow-hidden p-0">
+      <DialogContent
+        padded={false}
+        showCloseButton={false}
+        /* `sm:max-w-xl` (576px): é um formulário de uma coluna — mais largo que isso só estica os
+           campos e afasta o rótulo do valor, sem mostrar nada a mais. */
+        className="flex flex-col gap-0 overflow-hidden sm:max-w-xl"
+      >
         {item && (
           <>
-            {/* Header sticky */}
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-card px-4 py-3 sm:px-6 sm:py-4">
-              <DialogTitle className="min-w-0 flex-1 truncate text-base font-semibold leading-tight sm:text-lg" title={item.config.nome}>
-                {item.config.nome}
-              </DialogTitle>
+            {/* Cabeçalho fixo (faixa própria, fora da rolagem) — traz o próprio X ao lado do Editar. */}
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 sm:py-4">
+              <div className="min-w-0 flex-1">
+                <DialogTitle className="truncate text-base font-semibold leading-tight sm:text-lg" title={item.config.nome}>
+                  {item.config.nome}
+                </DialogTitle>
+                {editando && <p className="mt-0.5 text-xs text-muted-foreground">Editando a integração</p>}
+              </div>
               <div className="flex shrink-0 items-center gap-1">
                 {podeGerenciar && !editando && (
                   <Button variant="outline" size="sm" className="h-8" onClick={() => setEditando(true)}>
@@ -70,25 +87,40 @@ export default function CaminhoDetalheModal({ item, onClose, podeGerenciar, onCh
               </DialogDescription>
             </DialogHeader>
 
-            {/* Corpo rolável — uma integração pode ter pedidos e/ou listas (cada área some se vazia). */}
-            <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
-              <HistoricoHeatmap configId={item.config.id} />
-              <ListasArea configId={item.config.id} />
-              <EventosAbertosArea configId={item.config.id} />
-              <CaminhoForm
-                inicial={item.config}
-                readOnly={!editando}
-                onCancel={() => setEditando(false)}
-                onSaved={() => {
-                  onChanged();
-                  setEditando(false);
-                }}
-                onDeleted={() => {
-                  onChanged();
-                  onClose();
-                }}
-              />
-            </div>
+            {/* Duas vistas na MESMA modal: o status + a configuração em texto (visualização) e o
+                formulário (edição). Editando, o status sai da frente — ele empurraria o formulário
+                para baixo justo quando a pessoa quer mexer nele. Os botões do formulário vão para
+                o rodapé fixo, que some na visualização. */}
+            <DialogComRodape>
+              <DialogCorpo className="py-5">
+                {editando ? (
+                  <CaminhoForm
+                    inicial={item.config}
+                    onCancel={() => setEditando(false)}
+                    onSaved={() => {
+                      onChanged();
+                      setEditando(false);
+                    }}
+                    onDeleted={() => {
+                      onChanged();
+                      onClose();
+                    }}
+                  />
+                ) : (
+                  <div className="divide-y">
+                    <EventosAbertosArea configId={item.config.id} />
+                    <ListasArea configId={item.config.id} />
+                    {/* O histórico conta PEDIDOS: integração só de listas não tem o que mostrar. */}
+                    {item.config.caminho && <HistoricoHeatmap configId={item.config.id} />}
+                    <section className={SECAO}>
+                      <h3 className="mb-3 text-sm font-semibold text-foreground">Configuração</h3>
+                      <CaminhoResumo config={item.config} />
+                    </section>
+                  </div>
+                )}
+              </DialogCorpo>
+              <DialogRodapeAlvo />
+            </DialogComRodape>
           </>
         )}
       </DialogContent>
@@ -110,42 +142,44 @@ function EventosAbertosArea({ configId }: { configId: number }) {
   const qtdAtrasados = eventos.filter((e) => e.estado === "atrasado").length;
 
   return (
-    <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900/50 dark:bg-amber-950/20">
-      <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-        Pedidos em aberto ({eventos.length}
-        {qtdAtrasados > 0 ? ` · ${qtdAtrasados} atrasado${qtdAtrasados > 1 ? "s" : ""}` : ""})
-      </p>
-      <ul className="space-y-1.5">
-        {eventos.map((e) => {
-          const min = (now - new Date(e.caiuEm).getTime()) / 60000;
-          const atrasado = e.estado === "atrasado";
-          return (
-            <li
-              key={e.nomeBase}
-              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md bg-background/70 px-2 py-1.5"
-            >
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-foreground"
-                title={e.arquivoPendente ?? e.nomeBase}
+    <section className={SECAO}>
+      <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900/50 dark:bg-amber-950/20">
+        <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          Pedidos em aberto ({eventos.length}
+          {qtdAtrasados > 0 ? ` · ${contar(qtdAtrasados, "atrasado", "atrasados")}` : ""})
+        </p>
+        <ul className="space-y-1.5">
+          {eventos.map((e) => {
+            const min = (now - new Date(e.caiuEm).getTime()) / 60000;
+            const atrasado = e.estado === "atrasado";
+            return (
+              <li
+                key={e.nomeBase}
+                className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md bg-background/70 px-2 py-1.5"
               >
-                {e.arquivoPendente ?? e.nomeBase}
-              </span>
-              <span
-                className={cn(
-                  "shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium tabular-nums",
-                  atrasado
-                    ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
-                    : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-                )}
-              >
-                {atrasado ? "atrasado" : "aguardando"} há {formatarDuracaoMin(min)}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-foreground"
+                  title={e.arquivoPendente ?? e.nomeBase}
+                >
+                  {e.arquivoPendente ?? e.nomeBase}
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium tabular-nums",
+                    atrasado
+                      ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+                  )}
+                >
+                  {atrasado ? "atrasado" : "aguardando"} há {formatarDuracaoMin(min)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
   );
 }
 
@@ -191,12 +225,12 @@ function HistoricoHeatmap({ configId }: { configId: number }) {
   const diasComDados = dias.filter((d) => mapa.has(d)).length;
 
   return (
-    <div className="mb-4 rounded-lg border bg-card p-3">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-          <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-          Histórico (30 dias úteis)
-        </p>
+    <section className={SECAO}>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <CalendarDays className="h-4 w-4 shrink-0 text-muted-foreground" />
+          Últimos 30 dias úteis
+        </h3>
         <span className="text-[10px] tabular-nums text-muted-foreground">
           {diasComDados > 0 ? `${diasComPedido}/${diasComDados} com pedidos` : "Coletando dados..."}
         </span>
@@ -222,7 +256,8 @@ function HistoricoHeatmap({ configId }: { configId: number }) {
           const tooltipText = semDados
             ? `${label} — sem dados`
             : tevePedido
-              ? `${label} — ${reg.qtdPedidos} pedido(s), ${reg.qtdLidos} lido(s)`
+              ? `${label} — ${contar(reg.qtdPedidos, "pedido", "pedidos")}, ` +
+                `${contar(reg.qtdLidos, "lido", "lidos")}`
               : `${label} — sem processamento`;
 
           return (
@@ -262,7 +297,7 @@ function HistoricoHeatmap({ configId }: { configId: number }) {
           Sem dados
         </span>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -274,12 +309,12 @@ function ListasArea({ configId }: { configId: number }) {
   const atrasadas = listas.filter((l) => l.status.cor === "vermelho").length;
 
   return (
-    <div className="mb-4 space-y-1.5">
-      <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-        {atrasadas > 0 && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-600" />}
-        Listas ({listas.length}
-        {atrasadas > 0 ? ` · ${atrasadas} atrasada${atrasadas > 1 ? "s" : ""}` : ""})
-      </p>
+    <section className={cn(SECAO, "space-y-3")}>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+        {atrasadas > 0 && <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />}
+        Listas de hoje ({listas.length}
+        {atrasadas > 0 ? ` · ${contar(atrasadas, "atrasada", "atrasadas")}` : ""})
+      </h3>
       <ul className="space-y-1.5">
         {listas.map((l) => {
           const atrasada = l.status.cor === "vermelho";
@@ -316,6 +351,6 @@ function ListasArea({ configId }: { configId: number }) {
           );
         })}
       </ul>
-    </div>
+    </section>
   );
 }

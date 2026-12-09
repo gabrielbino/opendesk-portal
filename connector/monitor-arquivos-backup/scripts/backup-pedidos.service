@@ -1,7 +1,7 @@
 [Unit]
 # ─────────────────────────────────────────────────────────────────────────────
 # Backup de pedidos "Monitor de Pedidos" (OpenDesk) — serviço systemd (oneshot).
-# Roda na VM srvappapi. É disparado pelo backup-pedidos.timer (padrão: seg 06:00). Mantém na
+# Roda na VM vm-apps. É disparado pelo backup-pedidos.timer (padrão: seg 06:00). Mantém na
 # pasta só os últimos N dias (config no painel) e arquiva o resto. Também pode ser disparado
 # manual: `sudo systemctl start backup-pedidos.service`.
 #

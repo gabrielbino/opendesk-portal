@@ -5,15 +5,44 @@
 
 export const MODULES = {
   SUPORTE: 'suporte',
+  /**
+   * Visão GERAL dos indicadores do Suporte (o time inteiro, com nota e feedback por atendente).
+   * Separada de `SUPORTE` para poder ser concedida a diretor SEM torná-lo admin do portal — a
+   * visão pessoal ("meus chamados"/"meu atendimento") não depende dela.
+   */
+  SUPORTE_INDICADORES: 'suporte_indicadores',
+  /**
+   * **Atender o chat de suporte.**
+   *
+   * Separada de `SUPORTE` em set/2026. Antes, atender era um efeito colateral de `SUPORTE` +
+   * `Editar`: quem recebia permissão para fazer triagem de chamado (atribuir responsável, mudar
+   * status) **virava atendente de chat sem ninguém decidir isso**, e o inverso também travava —
+   * não havia como pôr alguém no chat sem lhe dar poder sobre os chamados.
+   *
+   * ⚠️ Quem **pede** ajuda não precisa desta permissão (nem de nenhuma): o chat é canal de socorro,
+   * e exigir permissão para pedir socorro cria o caso de alguém travado sem conseguir chamar
+   * ninguém. Esta folha governa só o lado de quem ATENDE.
+   */
+  SUPORTE_CHAT: 'suporte_chat',
   DESENVOLVIMENTO: 'desenvolvimento',
   ALMOXARIFADO: 'almoxarifado',
   GESTAO_NEGOCIOS: 'gestao_negocios',
   COMERCIAL: 'comercial',
   COMERCIAL_ASSOCIATIVISMO: 'comercial_associativismo',
+  /** Pedidos com corte de um cliente (busca por CNPJ). `Ler` basta para buscar e exportar. */
+  COMERCIAL_PEDIDOS_CORTADOS: 'comercial_pedidos_cortados',
   SUPERESTOCADOS: 'superestocados',
   CONTRATOS: 'contratos',
   REPASSES: 'repasses',
   PESCADOR: 'pescador',
+  PRECIFICADOR: 'precificador',
+  /** Mapa de Compras: sugestão de pedido por fornecedor. `Ler` basta para montar e exportar. */
+  MAPA_COMPRAS: 'mapa_compras',
+  /**
+   * Classificação de fornecedores e produtos (base dos contratos de repasse). Ler = ver; Criar =
+   * importar planilha; Editar = classificar, curadoria e alerta; Excluir = tirar categoria/decisão.
+   */
+  FORNECEDORES_CLASSIFICACAO: 'fornecedores_classificacao',
   ENVIO_PARCIAL: 'envio_parcial',
   RUPTURAS: 'rupturas',
   MONITOR_TV: 'monitor_tv',
@@ -22,8 +51,22 @@ export const MODULES = {
   INDICADORES_CORTES_BI: 'indicadores_cortes_bi',
   INDICADORES_VENDAS_BI: 'indicadores_vendas_bi',
   INDICADORES_IQVIA_BI: 'indicadores_iqvia_bi',
+  INDICADORES_FABRICANTES_BI: 'indicadores_fabricantes_bi',
   INDICADORES_MONITOR_ARQUIVOS: 'indicadores_monitor_arquivos',
+  /** Layouts de integração (consulta 1051): última exportação, próximo acionamento e contagem. */
+  INDICADORES_LAYOUTS_INTEGRACAO: 'indicadores_layouts_integracao',
   VALIDADES_CURTAS: 'validades_curtas',
+  RELATORIOS_VENDAS_FABRICANTE: 'relatorios_vendas_fabricante',
+  /** Estoque disponível × quarentena por produto (consulta 1048). Nasce negado, como toda folha. */
+  RELATORIOS_ESTOQUE_QUARENTENA: 'relatorios_estoque_quarentena',
+  /**
+   * "Estoque por Endereço": lotes por zona do armazém (consultas 1062/1063). Nasceu "Quarentena
+   * ERP" e foi renomeado só na tela (26/11/2026) — a chave ficou, para não desfazer concessões.
+   * Nasce negado.
+   */
+  RELATORIOS_QUARENTENA_ERP: 'relatorios_quarentena_erp',
+  RELATORIOS_CADASTRO_FISCAL: 'relatorios_cadastro_fiscal',
+  RELATORIOS_PRODUTOS_ERP: 'relatorios_produtos_erp',
 } as const;
 
 /**
@@ -148,8 +191,13 @@ export function hasModulePermission(
 
 /**
  * Parse permissions from various formats (JSON string, object, legacy array)
+ *
+ * Ponto UNICO de leitura de permissao gravada. Havia tres copias desta conversao no projeto
+ * (aqui, no `PermissionsDialog` e na tela de Grupos), e as duas de fora NAO traduziam
+ * `LEGACY_MODULE_NAMES` - quem tinha `diretoria_cortes_bi` concedido aparecia desmarcado na tela
+ * e era apagado ao salvar, sem erro nenhum. Quem precisa ler permissao chama esta.
  */
-function parsePermissions(permissions: unknown): UserPermissions {
+export function parsePermissions(permissions: unknown): UserPermissions {
   // Handle JSON string
   if (typeof permissions === 'string') {
     try {
@@ -184,7 +232,7 @@ function parsePermissions(permissions: unknown): UserPermissions {
  * Handles both legacy boolean format and new granular format
  * Also handles legacy module names
  */
-function normalizePermissions(permissions: any): UserPermissions {
+export function normalizePermissions(permissions: any): UserPermissions {
   const result: UserPermissions = {};
   
   // First, map legacy module names to current names
@@ -277,7 +325,16 @@ export interface PermissionNode {
 }
 
 export const PERMISSION_TREE: PermissionNode[] = [
-  { module: MODULES.SUPORTE, label: 'Suporte (Help Desk)' },
+  {
+    // Hub: o painel operacional e a visão gerencial são concedidos separadamente.
+    label: 'Suporte',
+    children: [
+      { module: MODULES.SUPORTE, label: 'Chamados' },
+      { module: MODULES.SUPORTE_INDICADORES, label: 'Indicadores (visão geral)' },
+      // Atender o chat deixou de ser efeito colateral de "editar chamado" (set/2026).
+      { module: MODULES.SUPORTE_CHAT, label: 'Chat — atendimento' },
+    ],
+  },
   { module: MODULES.DESENVOLVIMENTO, label: 'Desenvolvimento' },
   { module: MODULES.ALMOXARIFADO, label: 'Almoxarifado' },
   {
@@ -288,6 +345,7 @@ export const PERMISSION_TREE: PermissionNode[] = [
         children: [
           { module: MODULES.COMERCIAL, label: 'Análise Comercial' },
           { module: MODULES.COMERCIAL_ASSOCIATIVISMO, label: 'Associativismo' },
+          { module: MODULES.COMERCIAL_PEDIDOS_CORTADOS, label: 'Pedidos Cortados' },
           { module: MODULES.ENVIO_PARCIAL, label: 'Envio de Parcial' },
         ],
       },
@@ -311,6 +369,9 @@ export const PERMISSION_TREE: PermissionNode[] = [
         ],
       },
       { module: MODULES.PESCADOR, label: 'Pescador' },
+      { module: MODULES.PRECIFICADOR, label: 'Formação de Preço' },
+      { module: MODULES.MAPA_COMPRAS, label: 'Mapa de Compras' },
+      { module: MODULES.FORNECEDORES_CLASSIFICACAO, label: 'Classificação de Fornecedores' },
     ],
   },
   {
@@ -320,6 +381,7 @@ export const PERMISSION_TREE: PermissionNode[] = [
     children: [
       { module: MODULES.INDICADORES_PEDIDOS_LAYOUT, label: 'Pedidos por Layout' },
       { module: MODULES.INDICADORES_MONITOR_ARQUIVOS, label: 'Monitor de Integrações' },
+      { module: MODULES.INDICADORES_LAYOUTS_INTEGRACAO, label: 'Layouts Integração' },
       {
         // Sub-hub: painéis Power BI embarcados (Cortes, Áreas de Atuação, IQVIA, ...).
         label: 'Visões Power BI',
@@ -327,8 +389,29 @@ export const PERMISSION_TREE: PermissionNode[] = [
           { module: MODULES.INDICADORES_CORTES_BI, label: 'Cortes' },
           { module: MODULES.INDICADORES_VENDAS_BI, label: 'Áreas de Atuação' },
           { module: MODULES.INDICADORES_IQVIA_BI, label: 'Iqvia' },
+          /**
+           * ⚠️ Mesmo nome visível do submódulo **Relatórios → Vendas por Fabricante**, e são coisas
+           * diferentes: aquele é o relatório que o portal monta da API (wizard, KPIs, export); este
+           * é um painel do Power BI embarcado. Ficam em hubs distintos, que é o que os separa na
+           * navegação — e as permissões são independentes, então dá para conceder um sem o outro.
+           */
+          { module: MODULES.INDICADORES_FABRICANTES_BI, label: 'Vendas por Fabricante' },
         ],
       },
+    ],
+  },
+  {
+    // Hub de RELATÓRIOS (set/2026) — extrações que o operador gera sob demanda, escolhendo recorte
+    // e período. Nasce com um submódulo e a expectativa de receber outros: por ser um nó-hub, cada
+    // relatório novo entra como folha aqui e já aparece na atribuição de permissão e no card do
+    // portal, sem tocar em mais nada.
+    label: 'Relatórios',
+    children: [
+      { module: MODULES.RELATORIOS_VENDAS_FABRICANTE, label: 'Vendas por Fabricante' },
+      { module: MODULES.RELATORIOS_ESTOQUE_QUARENTENA, label: 'Estoque Disponível × Quarentena' },
+      { module: MODULES.RELATORIOS_QUARENTENA_ERP, label: 'Estoque por Endereço' },
+      { module: MODULES.RELATORIOS_CADASTRO_FISCAL, label: 'Cadastro Fiscal - Produto' },
+      { module: MODULES.RELATORIOS_PRODUTOS_ERP, label: 'Produtos Cadastrados' },
     ],
   },
 ];

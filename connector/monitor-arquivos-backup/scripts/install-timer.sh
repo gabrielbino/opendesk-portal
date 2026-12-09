@@ -3,7 +3,7 @@
 # Backup de pedidos (retenção semanal) — instalar como systemd timer (Linux)
 # ─────────────────────────────────────────────────────────────────────────────
 # Instala o serviço (oneshot) + o timer (poll a cada 10 min). Espelha o
-# install-service.sh do coletor. Rode na VM srvappapi, na pasta do backup.
+# install-service.sh do coletor. Rode na VM vm-apps, na pasta do backup.
 #
 # Uso (na pasta do backup, com sudo):
 #   sudo bash scripts/install-timer.sh

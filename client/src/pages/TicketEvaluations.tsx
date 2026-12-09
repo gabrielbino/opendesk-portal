@@ -1,20 +1,31 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { contar } from "@/lib/plural";
 import { trpc } from '@/lib/trpc';
 import { useAuth } from '@/_core/hooks/useAuth';
+import { ACTIONS, hasPermission, MODULES } from '@shared/permissions';
 import {
-  Star, TrendingUp, Users, Clock, Filter,
+  Star, TrendingUp, Users, Clock, Filter, X,
   BarChart3, MessageSquare, Calendar, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { formatDistanceToNow, format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { motion, AnimatePresence } from 'framer-motion';
+import SegmentedTabs from '@/components/SegmentedTabs';
+import KpiGrid from '@/components/KpiGrid';
+import KpiCard from '@/components/templates/KpiCard';
+import SingleSelectFilter from '@/components/SingleSelectFilter';
+import IntervaloDataFilter from '@/components/IntervaloDataFilter';
+import { CATEGORIAS_CHAMADO, janelaDoIntervalo } from "@shared/suporteIndicadores";
+import { intervaloDoPeriodo, SEM_SETOR, type IntervaloData } from "@shared/suporteFiltros";
+import { Button } from '@/components/ui/button';
+import { DataTablePagination } from '@/components/DataTablePagination';
+import { UserAvatarById } from '@/components/UserAvatar';
 
-const PERIOD_OPTIONS = [
-  { value: '7d', label: 'Últimos 7 dias' },
-  { value: '30d', label: 'Últimos 30 dias' },
-  { value: '90d', label: 'Últimos 90 dias' },
-  { value: 'all', label: 'Todo o período' },
-];
+/** Sentinela do filtro "todas" — o `SingleSelectFilter` trafega string, e vazio nao seleciona. */
+const TODAS = '__todas__';
+
+/** Página do histórico: a lista vem inteira do período, então a fatia é feita aqui. */
+const HIST_PAGE_SIZE = 10;
 
 function StarDisplay({ rating, size = 16 }: { rating: number; size?: number }) {
   return (
@@ -23,7 +34,11 @@ function StarDisplay({ rating, size = 16 }: { rating: number; size?: number }) {
         <Star
           key={star}
           size={size}
-          className={star <= rating ? 'fill-amber-400 text-amber-500' : 'fill-transparent text-slate-600'}
+          className={
+            star <= rating
+              ? 'fill-amber-400 text-amber-500'
+              : 'fill-transparent text-muted-foreground/40'
+          }
         />
       ))}
     </div>
@@ -35,7 +50,7 @@ function RatingBar({ value, max = 5 }: { value: number; max?: number }) {
   const color = value >= 4 ? 'bg-emerald-500' : value >= 3 ? 'bg-amber-500' : 'bg-red-500';
   return (
     <div className="flex items-center gap-2 flex-1">
-      <div className="flex-1 bg-card rounded-full h-1.5 overflow-hidden">
+      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
         <motion.div
           initial={{ width: 0 }}
           animate={{ width: `${pct}%` }}
@@ -52,48 +67,20 @@ function RatingBar({ value, max = 5 }: { value: number; max?: number }) {
   );
 }
 
-function StatCard({ icon, label, value, sub, color }: {
-  icon: React.ReactNode;
-  label: string;
-  value: string | number;
-  sub?: string;
-  color: string;
-}) {
-  return (
-    <div className="bg-card border border-border rounded-xl p-5">
-      <div className="flex items-center gap-3 mb-3">
-        <div className={`w-9 h-9 rounded-lg ${color} flex items-center justify-center`}>
-          {icon}
-        </div>
-        <span className="text-xs text-muted-foreground font-medium uppercase tracking-wider">{label}</span>
-      </div>
-      <p className="text-2xl font-bold text-foreground">{value}</p>
-      {sub && <p className="text-xs text-muted-foreground mt-1">{sub}</p>}
-    </div>
-  );
-}
-
 // ─── Weekly Table Component ───────────────────────────────────────────────────
-function WeeklyEvaluationsTable({ period }: { period: '7d' | '30d' | '90d' | 'all' }) {
+function WeeklyEvaluationsTable({ intervalo }: { intervalo: IntervaloData }) {
   const [expandedWeek, setExpandedWeek] = useState<string | null>(null);
 
-  // Compute date range from period
+  /* O endpoint desta aba fala em `Date`; o resto da tela fala em epoch-ms. A conversão é aqui, na
+     borda, e não numa quarta cópia da conta de período — `janelaDoIntervalo` já resolve o "sem
+     início = desde sempre" e o "sem fim = agora". */
   const { startDate, endDate } = useMemo(() => {
-    const now = new Date();
-    const end = new Date(now);
-    let start: Date | undefined;
-    if (period === '7d') {
-      start = new Date(now);
-      start.setDate(start.getDate() - 7);
-    } else if (period === '30d') {
-      start = new Date(now);
-      start.setDate(start.getDate() - 30);
-    } else if (period === '90d') {
-      start = new Date(now);
-      start.setDate(start.getDate() - 90);
-    }
-    return { startDate: start, endDate: end };
-  }, [period]);
+    const janela = janelaDoIntervalo(intervalo, Date.now());
+    return {
+      startDate: janela.de == null ? undefined : new Date(janela.de),
+      endDate: new Date(janela.ate),
+    };
+  }, [intervalo]);
 
   const { data: rawData = [], isLoading } = trpc.ticketEvaluations.byWeekAndSector.useQuery(
     { startDate, endDate },
@@ -124,8 +111,8 @@ function WeeklyEvaluationsTable({ period }: { period: '7d' | '30d' | '90d' | 'al
       const group = map.get(key)!;
       group.sectors.push({
         sector: row.sector,
-        averageRating: Number(row.averageRating),
-        totalEvaluations: Number(row.totalEvaluations),
+        averageRating: row.averageRating,
+        totalEvaluations: row.totalEvaluations,
       });
     }
 
@@ -138,7 +125,9 @@ function WeeklyEvaluationsTable({ period }: { period: '7d' | '30d' | '90d' | 'al
       group.weekAverage = totalEvals > 0 ? weightedSum / totalEvals : 0;
     });
 
-    return Array.from(map.values()).sort((a, b) => b.yearWeek.localeCompare(a.yearWeek));
+    /* `yearWeek` é a chave ISO `YYYYWW` — ordena como número (mais recente primeiro), o que vale
+       qualquer que seja o tipo que chegue do servidor. */
+    return Array.from(map.values()).sort((a, b) => Number(b.yearWeek) - Number(a.yearWeek));
   }, [rawData]);
 
   if (isLoading) {
@@ -154,7 +143,7 @@ function WeeklyEvaluationsTable({ period }: { period: '7d' | '30d' | '90d' | 'al
   if (weekGroups.length === 0) {
     return (
       <div className="bg-card border border-border rounded-xl p-8 text-center">
-        <Calendar size={32} className="text-slate-600 mx-auto mb-3" />
+        <Calendar size={32} className="mx-auto mb-3 text-muted-foreground/60" />
         <p className="text-muted-foreground text-sm">Nenhuma avaliação encontrada no período selecionado.</p>
       </div>
     );
@@ -183,17 +172,17 @@ function WeeklyEvaluationsTable({ period }: { period: '7d' | '30d' | '90d' | 'al
             {/* Week Header — clickable to expand */}
             <button
               onClick={() => setExpandedWeek(isExpanded ? null : week.yearWeek)}
-              className="w-full flex items-center justify-between px-5 py-4 hover:bg-white/[0.04] transition-colors"
+              className="flex w-full items-center justify-between px-5 py-4 transition-colors hover:bg-accent/50"
             >
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-cyan-100 flex items-center justify-center shrink-0">
-                  <Calendar size={15} className="text-primary" />
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-950">
+                  <Calendar size={15} className="text-teal-700 dark:text-teal-300" />
                 </div>
                 <div className="text-left">
                   <p className="text-sm font-semibold text-foreground">{weekLabel}</p>
                   <p className="text-xs text-muted-foreground">
-                    {week.weekTotal} avaliação{week.weekTotal !== 1 ? 'ões' : ''} •{' '}
-                    {week.sectors.length} setor{week.sectors.length !== 1 ? 'es' : ''}
+                    {contar(week.weekTotal, "avaliação", "avaliações")} •{' '}
+                    {contar(week.sectors.length, "setor", "setores")}
                   </p>
                 </div>
               </div>
@@ -226,7 +215,7 @@ function WeeklyEvaluationsTable({ period }: { period: '7d' | '30d' | '90d' | 'al
                   transition={{ duration: 0.2 }}
                   className="overflow-hidden"
                 >
-                  <div className="px-5 pb-4 pt-1 border-t border-white/5">
+                  <div className="border-t border-border px-5 pb-4 pt-1">
                     <div className="space-y-2 mt-2">
                       {week.sectors
                         .sort((a, b) => b.averageRating - a.averageRating)
@@ -235,7 +224,7 @@ function WeeklyEvaluationsTable({ period }: { period: '7d' | '30d' | '90d' | 'al
                             key={sector.sector ?? 'sem-setor'}
                             className="flex items-center gap-2 sm:gap-3 bg-muted/30 rounded-lg px-3 py-2.5"
                           >
-                            <div className="w-2 h-2 rounded-full bg-cyan-400/60 shrink-0" />
+                            <div className="h-2 w-2 shrink-0 rounded-full bg-teal-400/70" />
                             <span className="text-sm text-muted-foreground w-28 sm:w-40 truncate shrink-0">
                               {sector.sector ?? 'Setor não informado'}
                             </span>
@@ -260,26 +249,79 @@ function WeeklyEvaluationsTable({ period }: { period: '7d' | '30d' | '90d' | 'al
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function TicketEvaluations() {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  /* Feedbacks são nominais (mostram o atendente), então o gate é a permissão de Indicadores —
+     não o role. Assim diretor lê sem virar admin do portal; admin herda por hasPermission. */
+  const podeVer = hasPermission(user, MODULES.SUPORTE_INDICADORES, ACTIONS.READ);
 
-  const [period, setPeriod] = useState<'7d' | '30d' | '90d' | 'all'>('30d');
+  /* Padrão: últimos 30 dias, o mesmo de antes — só que já expresso em intervalo, que é a língua
+     que servidor e testes falam desde a migração dos Indicadores. */
+  const [intervalo, setIntervalo] = useState<IntervaloData>(() =>
+    intervaloDoPeriodo('30d', Date.now()),
+  );
   const [filterRating, setFilterRating] = useState<number | undefined>();
   const [filterCategory, setFilterCategory] = useState<string | undefined>();
+  const [filterAtendente, setFilterAtendente] = useState<number | undefined>();
+  const [filterSetor, setFilterSetor] = useState<number | undefined>();
+  /* "Só com comentário" é o que o gestor quer ler — 13 de 53 avaliações têm texto em dev. */
+  const [soComComentario, setSoComComentario] = useState(false);
+  const [paginaHist, setPaginaHist] = useState(1);
   const [activeTab, setActiveTab] = useState<'overview' | 'weekly' | 'history'>('overview');
 
-  const { data: stats, isLoading: statsLoading } = trpc.ticketEvaluations.stats.useQuery(undefined, {
-    enabled: isAdmin,
-  });
-
-  const { data: evaluations = [], isLoading: listLoading } = trpc.ticketEvaluations.list.useQuery(
-    { period, rating: filterRating, category: filterCategory },
-    { enabled: isAdmin }
+  const { data: stats, isLoading: statsLoading } = trpc.ticketEvaluations.stats.useQuery(
+    { intervalo },
+    { enabled: podeVer },
   );
 
-  if (!isAdmin) {
+  const { data: evaluations = [], isLoading: listLoading } = trpc.ticketEvaluations.list.useQuery(
+    {
+      intervalo,
+      rating: filterRating,
+      category: filterCategory,
+      assignedToId: filterAtendente,
+      sectorId: filterSetor,
+    },
+    { enabled: podeVer }
+  );
+
+  /* `null` do servidor (banco fora) cai no mesmo caminho da lista vazia. */
+  const { data: porAtendente } = trpc.ticketEvaluations.porAtendente.useQuery(
+    { intervalo },
+    { enabled: podeVer },
+  );
+  const atendentes = porAtendente ?? [];
+
+  /* Opções de atendente/setor reusadas dos Indicadores (mesma permissão, já só com ATIVOS). */
+  const { data: opcoes } = trpc.suporteIndicadores.opcoes.useQuery(undefined, {
+    enabled: podeVer,
+    staleTime: 5 * 60_000,
+  });
+
+  /* "Com comentário" e a paginação são client-side: o endpoint devolve o período inteiro. */
+  const historico = useMemo(
+    () => (soComComentario ? evaluations.filter((e) => e.observation?.trim()) : evaluations),
+    [evaluations, soComComentario],
+  );
+  const historicoPagina = useMemo(
+    () => historico.slice((paginaHist - 1) * HIST_PAGE_SIZE, paginaHist * HIST_PAGE_SIZE),
+    [historico, paginaHist],
+  );
+
+  /* Filtro novo → volta para a 1ª página, senão fica numa página que não existe mais. */
+  useEffect(() => {
+    setPaginaHist(1);
+  }, [intervalo, filterRating, filterCategory, filterAtendente, filterSetor, soComComentario]);
+
+  /** Leva do bloco "por atendente" direto ao histórico já filtrado por ele. */
+  const verAvaliacoesDe = (id: number, apenasComentarios: boolean) => {
+    setFilterAtendente(id);
+    setSoComComentario(apenasComentarios);
+    setActiveTab('history');
+  };
+
+  if (!podeVer) {
     return (
       <div className="flex items-center justify-center h-64 text-muted-foreground">
-        <p>Acesso restrito a administradores.</p>
+        <p>Você não tem permissão para ver as avaliações.</p>
       </div>
     );
   }
@@ -288,91 +330,92 @@ export default function TicketEvaluations() {
   const total = stats?.total ?? 0;
 
   return (
-    <div className="p-4 sm:p-6 space-y-4 sm:space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-foreground">Avaliações Gerenciais</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Avaliações sigilosas de atendimento — identificação por setor apenas
+    /*
+      Mesmo desenho das outras abas do painel de Suporte (set/2026): SEM padding proprio (o corpo
+      do painel ja da o seu), titulo `text-lg sm:text-xl` + subtitulo e a acao a direita — igual a
+      "Central de Chamados". Antes esta aba tinha padding duplicado e um header com tipografia
+      propria, o que a fazia parecer uma tela solta dentro do painel.
+    */
+    <div className="space-y-4">
+      {/* Page header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold text-foreground sm:text-xl">Avaliações Gerenciais</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Avaliações de atendimento — identificação por setor
           </p>
         </div>
-        <select
-          value={period}
-          onChange={(e) => setPeriod(e.target.value as any)}
-          className="bg-card border border-border text-foreground text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-cyan-300"
-        >
-          {PERIOD_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value} className="bg-background">
-              {opt.label}
-            </option>
-          ))}
-        </select>
+        {/* Mesmo filtro de data das outras telas do Suporte: presets E calendário de início/fim. */}
+        <IntervaloDataFilter
+          valor={intervalo}
+          onChange={setIntervalo}
+          label="Período"
+          triggerClassName="w-full sm:w-[210px]"
+          align="end"
+        />
       </div>
 
-      {/* Stats Cards */}
+      {/* KPIs no bloco PADRAO do projeto (antes: `StatCard` local, 2 colunas fixas no mobile). */}
       {statsLoading ? (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="bg-card border border-border rounded-xl p-5 animate-pulse h-24" />
+            <div key={i} className="h-24 animate-pulse rounded-xl border border-border bg-card" />
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <StatCard
-            icon={<Star size={18} className="text-amber-500" />}
-            label="Nota Média"
-            value={avgRating > 0 ? `${avgRating.toFixed(1)} / 5` : '—'}
-            sub={total > 0 ? `${total} avaliação${total !== 1 ? 'ões' : ''}` : 'Sem avaliações'}
-            color="bg-amber-100"
+        <KpiGrid cols={4}>
+          <KpiCard
+            title="Nota média"
+            value={avgRating > 0 ? avgRating.toFixed(1) : '—'}
+            unit={avgRating > 0 ? '/ 5' : undefined}
+            icon={<Star size={18} />}
+            iconColor="text-amber-500"
+            sublabel={total > 0 ? contar(total, 'avaliação', 'avaliações') : 'Sem avaliações'}
           />
-          <StatCard
-            icon={<TrendingUp size={18} className="text-emerald-700" />}
-            label="Satisfeitos"
-            value={total > 0
-              ? `${Math.round(((stats?.byRating?.filter(r => r.rating >= 4).reduce((s, r) => s + r.count, 0) ?? 0) / total) * 100)}%`
-              : '—'}
-            sub="Notas 4 e 5 estrelas"
-            color="bg-emerald-100"
+          <KpiCard
+            title="Satisfeitos"
+            value={
+              total > 0
+                ? `${Math.round(
+                    ((stats?.byRating?.filter((r) => r.rating >= 4).reduce((s, r) => s + r.count, 0) ??
+                      0) /
+                      total) *
+                      100,
+                  )}%`
+                : '—'
+            }
+            icon={<TrendingUp size={18} />}
+            iconColor="text-emerald-600"
+            sublabel="Notas 4 e 5 estrelas"
           />
-          <StatCard
-            icon={<Users size={18} className="text-blue-700" />}
-            label="Setores Avaliados"
+          <KpiCard
+            title="Setores avaliados"
             value={stats?.bySector?.length ?? 0}
-            sub="Setores distintos"
-            color="bg-blue-100"
+            icon={<Users size={18} />}
+            iconColor="text-blue-500"
+            sublabel="Setores distintos"
           />
-          <StatCard
-            icon={<BarChart3 size={18} className="text-purple-700" />}
-            label="Total de Avaliações"
+          <KpiCard
+            title="Total de avaliações"
             value={total}
-            sub="No período selecionado"
-            color="bg-purple-100"
+            icon={<BarChart3 size={18} />}
+            iconColor="text-violet-500"
+            sublabel="No período selecionado"
           />
-        </div>
+        </KpiGrid>
       )}
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-1 bg-card rounded-xl p-1 w-full sm:w-fit">
-        {([
-          { id: 'overview', label: 'Visão Geral', icon: <BarChart3 size={14} /> },
-          { id: 'weekly', label: 'Por Semana', icon: <Calendar size={14} /> },
-          { id: 'history', label: 'Histórico', icon: <Clock size={14} /> },
-        ] as const).map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg text-sm font-medium transition-all flex-1 sm:flex-none justify-center sm:justify-start ${
-              activeTab === tab.id
-                ? 'bg-cyan-100 text-primary shadow-sm'
-                : 'text-muted-foreground hover:text-foreground hover:bg-accent'
-            }`}
-          >
-            {tab.icon}
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {/* Abas segmentadas PADRAO do projeto (antes: strip propria em ciano). */}
+      <SegmentedTabs
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as 'overview' | 'weekly' | 'history')}
+        options={[
+          { value: 'overview', label: 'Visão Geral', icon: <BarChart3 size={14} /> },
+          { value: 'weekly', label: 'Por Semana', icon: <Calendar size={14} /> },
+          { value: 'history', label: 'Histórico', icon: <Clock size={14} /> },
+        ]}
+        className="sm:max-w-md"
+      />
 
       {/* Tab Content */}
       <AnimatePresence mode="wait">
@@ -396,7 +439,7 @@ export default function TicketEvaluations() {
                       <div key={star} className="flex items-center gap-3">
                         <div className="flex items-center gap-1 w-20 shrink-0">
                           <Star size={12} className="fill-amber-400 text-amber-500" />
-                          <span className="text-xs text-muted-foreground">{star} estrela{star !== 1 ? 's' : ''}</span>
+                          <span className="text-xs text-muted-foreground">{contar(star, "estrela", "estrelas")}</span>
                         </div>
                         <div className="flex-1 bg-card rounded-full h-2 overflow-hidden">
                           <motion.div
@@ -418,6 +461,66 @@ export default function TicketEvaluations() {
               </div>
             )}
 
+            {/* Por ATENDENTE — o que faltava para a aba servir a gestão. Clicar leva ao histórico. */}
+            {!statsLoading && atendentes.length > 0 && (
+              <div className="rounded-xl border border-border bg-card p-4 sm:p-5">
+                <h3 className="mb-4 text-sm font-semibold text-muted-foreground">
+                  Nota média por atendente
+                </h3>
+                <div className="space-y-2">
+                  {atendentes.map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-muted/30 px-3 py-2.5"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <UserAvatarById userId={a.id} name={a.nome} className="h-6 w-6 shrink-0" />
+                        <span className="min-w-0 truncate text-sm text-foreground" title={a.nome}>
+                          {a.nome}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <StarDisplay rating={Math.round(a.notaMedia ?? 0)} size={13} />
+                        <span className="w-8 text-right text-sm font-bold tabular-nums text-amber-600">
+                          {a.notaMedia?.toFixed(1) ?? '—'}
+                        </span>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => verAvaliacoesDe(a.id, false)}
+                          className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-teal-300 hover:text-foreground"
+                          title={`Ver as avaliações de ${a.nome}`}
+                        >
+                          {contar(a.qtd, 'avaliação', 'avaliações')}
+                        </button>
+                        {/* Só oferece o atalho de comentários quando existe algum para ler. */}
+                        {a.comentarios > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => verAvaliacoesDe(a.id, true)}
+                            className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950 dark:text-teal-100"
+                            title={`Ler os comentários de ${a.nome}`}
+                          >
+                            <MessageSquare size={11} />
+                            {a.comentarios}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {/* A soma pode ficar abaixo do total: atendente DESABILITADO não entra aqui
+                    (mesma regra dos Indicadores), mas a avaliação dele segue nos totais. */}
+                <p className="mt-3 text-xs text-muted-foreground">
+                  Clique numa contagem para abrir o histórico já filtrado. Só atendentes ativos são
+                  listados. Quem avaliou continua sigiloso — identificamos apenas o atendente.
+                </p>
+              </div>
+            )}
+
             {/* By Sector */}
             {!statsLoading && stats && stats.bySector.length > 0 && (
               <div className="bg-card border border-border rounded-xl p-5">
@@ -427,7 +530,7 @@ export default function TicketEvaluations() {
                     <div key={sector.sectorName} className="flex items-center justify-between bg-card rounded-lg p-3">
                       <div>
                         <p className="text-sm font-medium text-foreground">{sector.sectorName}</p>
-                        <p className="text-xs text-muted-foreground">{sector.count} avaliação{sector.count !== 1 ? 'ões' : ''}</p>
+                        <p className="text-xs text-muted-foreground">{contar(sector.count, "avaliação", "avaliações")}</p>
                       </div>
                       <div className="flex items-center gap-2">
                         <StarDisplay rating={Math.round(sector.averageRating)} size={14} />
@@ -462,7 +565,7 @@ export default function TicketEvaluations() {
                 Avaliações agrupadas por semana e setor do solicitante. Clique em uma semana para ver o detalhamento.
               </span>
             </div>
-            <WeeklyEvaluationsTable period={period} />
+            <WeeklyEvaluationsTable intervalo={intervalo} />
           </motion.div>
         )}
 
@@ -480,33 +583,88 @@ export default function TicketEvaluations() {
                 <Filter size={14} />
                 <span>Filtros:</span>
               </div>
-              <select
-                value={filterRating ?? ''}
-                onChange={(e) => setFilterRating(e.target.value ? Number(e.target.value) : undefined)}
-                className="bg-card border border-border text-foreground text-sm rounded-lg px-3 py-1.5 focus:outline-none focus:border-cyan-300"
+              <SingleSelectFilter
+                icon={<Star size={13} />}
+                label="Nota"
+                options={[
+                  { value: TODAS, label: 'Todas as notas' },
+                  ...[5, 4, 3, 2, 1].map((r) => ({
+                    value: String(r),
+                    label: contar(r, 'estrela', 'estrelas'),
+                  })),
+                ]}
+                value={filterRating ? String(filterRating) : TODAS}
+                onChange={(v) => setFilterRating(v === TODAS ? undefined : Number(v))}
+                triggerClassName="w-full sm:w-[160px]"
+              />
+              <SingleSelectFilter
+                icon={<Filter size={13} />}
+                label="Categoria"
+                options={[
+                  { value: TODAS, label: 'Todas as categorias' },
+                  ...CATEGORIAS_CHAMADO.map((c) => ({ value: c, label: c })),
+                ]}
+                value={filterCategory ?? TODAS}
+                onChange={(v) => setFilterCategory(v === TODAS ? undefined : v)}
+                triggerClassName="w-full sm:w-[190px]"
+              />
+              <SingleSelectFilter
+                icon={<Users size={13} />}
+                label="Atendente"
+                busca
+                options={[
+                  { value: TODAS, label: 'Todos os atendentes' },
+                  ...(opcoes?.atendentes ?? []).map((o) => ({ value: o.valor, label: o.rotulo })),
+                ]}
+                value={filterAtendente ? String(filterAtendente) : TODAS}
+                onChange={(v) => setFilterAtendente(v === TODAS ? undefined : Number(v))}
+                triggerClassName="w-full sm:w-[190px]"
+              />
+              <SingleSelectFilter
+                icon={<Users size={13} />}
+                label="Setor"
+                busca
+                options={[
+                  { value: TODAS, label: 'Todos os setores' },
+                  /* O sentinela "sem setor" dos Indicadores não se aplica: aqui o filtro do
+                     servidor é por id, e avaliação sem setor não tem id para casar. */
+                  ...(opcoes?.setores ?? [])
+                    .filter((o) => o.valor !== SEM_SETOR)
+                    .map((o) => ({ value: o.valor, label: o.rotulo })),
+                ]}
+                value={filterSetor ? String(filterSetor) : TODAS}
+                onChange={(v) => setFilterSetor(v === TODAS ? undefined : Number(v))}
+                triggerClassName="w-full sm:w-[170px]"
+              />
+              <Button
+                type="button"
+                variant={soComComentario ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setSoComComentario((v) => !v)}
+                aria-pressed={soComComentario}
+                className="h-8 gap-1.5 text-xs"
+                title="Mostrar apenas avaliações com comentário escrito"
               >
-                <option value="" className="bg-background">Todas as notas</option>
-                {[5, 4, 3, 2, 1].map(r => (
-                  <option key={r} value={r} className="bg-background">{r} estrela{r !== 1 ? 's' : ''}</option>
-                ))}
-              </select>
-              <select
-                value={filterCategory ?? ''}
-                onChange={(e) => setFilterCategory(e.target.value || undefined)}
-                className="bg-card border border-border text-foreground text-sm rounded-lg px-3 py-1.5 focus:outline-none focus:border-cyan-300"
-              >
-                <option value="" className="bg-background">Todas as categorias</option>
-                {['Técnico', 'Acesso', 'Funcionalidade', 'Dúvida', 'Outro'].map(c => (
-                  <option key={c} value={c} className="bg-background">{c}</option>
-                ))}
-              </select>
-              {(filterRating || filterCategory) && (
-                <button
-                  onClick={() => { setFilterRating(undefined); setFilterCategory(undefined); }}
-                  className="text-xs text-muted-foreground hover:text-foreground transition-colors underline"
+                <MessageSquare size={13} />
+                Só com comentário
+              </Button>
+              {(filterRating || filterCategory || filterAtendente || filterSetor || soComComentario) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setFilterRating(undefined);
+                    setFilterCategory(undefined);
+                    setFilterAtendente(undefined);
+                    setFilterSetor(undefined);
+                    setSoComComentario(false);
+                  }}
+                  className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
                 >
-                  Limpar filtros
-                </button>
+                  <X size={13} />
+                  Limpar
+                </Button>
               )}
             </div>
 
@@ -514,7 +672,12 @@ export default function TicketEvaluations() {
             <div className="space-y-3">
               <h3 className="text-sm font-semibold text-muted-foreground">
                 Histórico de Avaliações
-                {evaluations.length > 0 && <span className="ml-2 text-muted-foreground">({evaluations.length})</span>}
+                {historico.length > 0 && (
+                  <span className="ml-2 font-normal text-muted-foreground">
+                    ({contar(historico.length, 'avaliação', 'avaliações')}
+                    {soComComentario && ' com comentário'})
+                  </span>
+                )}
               </h3>
 
               {listLoading ? (
@@ -523,14 +686,18 @@ export default function TicketEvaluations() {
                     <div key={i} className="bg-card border border-border rounded-xl p-4 animate-pulse h-20" />
                   ))}
                 </div>
-              ) : evaluations.length === 0 ? (
+              ) : historico.length === 0 ? (
                 <div className="bg-card border border-border rounded-xl p-8 text-center">
                   <Star size={32} className="text-muted-foreground mx-auto mb-3" />
-                  <p className="text-muted-foreground text-sm">Nenhuma avaliação encontrada para os filtros selecionados.</p>
+                  <p className="text-muted-foreground text-sm">
+                    {soComComentario
+                      ? 'Nenhuma avaliação com comentário para os filtros selecionados.'
+                      : 'Nenhuma avaliação encontrada para os filtros selecionados.'}
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {evaluations.map((evaluation) => (
+                  {historicoPagina.map((evaluation) => (
                     <motion.div
                       key={evaluation.id}
                       initial={{ opacity: 0, y: 8 }}
@@ -545,7 +712,7 @@ export default function TicketEvaluations() {
                               {evaluation.ticketCategory}
                             </span>
                             {evaluation.evaluatorSectorName && (
-                              <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
+                              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs text-blue-700 dark:bg-blue-950 dark:text-blue-200">
                                 {evaluation.evaluatorSectorName}
                               </span>
                             )}
@@ -569,7 +736,7 @@ export default function TicketEvaluations() {
                             {formatDistanceToNow(new Date(evaluation.evaluatedAt), { addSuffix: true, locale: ptBR })}
                           </span>
                           {evaluation.resolutionTimeMinutes != null && (
-                            <span className="text-xs text-slate-600 flex items-center gap-1">
+                            <span className="flex items-center gap-1 text-xs text-muted-foreground">
                               <Clock size={10} />
                               {evaluation.resolutionTimeMinutes < 60
                                 ? `${evaluation.resolutionTimeMinutes}min`
@@ -580,6 +747,16 @@ export default function TicketEvaluations() {
                       </div>
                     </motion.div>
                   ))}
+
+                  {historico.length > HIST_PAGE_SIZE && (
+                    <DataTablePagination
+                      page={paginaHist}
+                      pageSize={HIST_PAGE_SIZE}
+                      total={historico.length}
+                      onPageChange={setPaginaHist}
+                      itemLabel="avaliações"
+                    />
+                  )}
                 </div>
               )}
             </div>

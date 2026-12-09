@@ -11,7 +11,7 @@ import {
   Cable,
   type LucideIcon,
 } from "lucide-react";
-import type { EquipmentType, EquipmentStatus, PerifericoTipo } from "@shared/inventarioMapa";
+import { STATUS_ROTULOS, type EquipmentType, type EquipmentStatus, type PerifericoTipo } from "@shared/inventarioMapa";
 
 export const equipmentIcons: Record<EquipmentType, LucideIcon> = {
   Computador: Monitor,
@@ -37,10 +37,5 @@ export const statusColors: Record<EquipmentStatus, string> = {
   Manutencao: "#60A5FA",
 };
 
-/** Rótulo amigável do status (o enum usa "Manutencao" sem acento). */
-export const statusLabels: Record<EquipmentStatus, string> = {
-  Online: "Online",
-  Offline: "Offline",
-  Alerta: "Alerta",
-  Manutencao: "Manutenção",
-};
+/** Rótulo amigável do status — mora no shared porque os relatórios também o usam. */
+export const statusLabels: Record<EquipmentStatus, string> = STATUS_ROTULOS;

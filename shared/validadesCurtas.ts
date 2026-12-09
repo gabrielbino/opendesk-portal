@@ -109,8 +109,10 @@ export interface ItemValidadeCurta {
   valorEstoqueCusto: number | null;
   /** Comprador responsável pela marca (via Compradores). null = não atribuído. */
   comprador: string | null;
+  /** Código do lote de vencimento mais curto (o lote que a `dia_estoque_*` traz por produto). */
+  codLote: string | null;
   vencimentoLote: string | null;
-  /** Dias até vencer (MtV). */
+  /** Dias até vencer (MtV). Negativo = já vencido. */
   diasAteVencer: number;
   /** Dias para vender todo o estoque (DpV). Infinity se venda zerada. */
   diasParaVender: number;
@@ -120,6 +122,43 @@ export interface ItemValidadeCurta {
   valorEmRisco: number;
   /** Região de origem. */
   region: 'SC' | 'RS';
+}
+
+/**
+ * **Rótulo de cada coluna — o MESMO na tabela do painel e na planilha exportada.** Antes cada um
+ * escrevia o seu, e eles divergiram ("Dias até Vencer" na planilha, nada na tela). Coluna nova ou
+ * nome novo = 1 linha aqui; trava em `server/validadesCurtas.test.ts`.
+ *
+ * Os nomes seguem o padrão curto do painel ("Dias p/ Vender" → "Dias p/ Vencer", "Cód. Lote" como no
+ * Superestocados).
+ */
+export const ROTULOS_COLUNAS_VC = {
+  codigo: 'Código',
+  ean: 'EAN',
+  nomeProduto: 'Produto',
+  fornecedor: 'Fornecedor',
+  comprador: 'Comprador',
+  estoqueAtual: 'Est. Total',
+  vendaMedia: 'Vda. Média',
+  codLote: 'Cód. Lote',
+  vencimentoLote: 'Vencimento',
+  diasAteVencer: 'Dias p/ Vencer',
+  diasParaVender: 'Dias p/ Vender',
+  valorEmRisco: 'Vlr. Risco',
+  banda: 'Banda',
+  region: 'Região',
+} as const;
+export type ColunaVC = keyof typeof ROTULOS_COLUNAS_VC;
+
+/** Ordem das colunas na planilha: a da tabela, com EAN (só na planilha) e Região no fim. */
+export const COLUNAS_EXPORTACAO_VC: readonly ColunaVC[] = [
+  'codigo', 'ean', 'nomeProduto', 'fornecedor', 'comprador', 'estoqueAtual', 'vendaMedia',
+  'codLote', 'vencimentoLote', 'diasAteVencer', 'diasParaVender', 'valorEmRisco', 'banda', 'region',
+];
+
+/** "12d" — e o vencido com sinal ("-3d"), como a planilha mostra o número. */
+export function formatarDiasAteVencer(dias: number): string {
+  return `${dias}d`;
 }
 
 export interface VCKpis {

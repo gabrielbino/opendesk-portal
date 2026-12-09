@@ -28,7 +28,6 @@ describe('User Editing', () => {
       passwordHash: 'hashedpassword123',
       sector: 'TI',
       role: 'user',
-      approvalStatus: 'approved',
     });
 
     expect(user).toBeDefined();
@@ -58,7 +57,6 @@ describe('User Editing', () => {
       passwordHash: 'hashedpassword123',
       sector: 'TI',
       role: 'user',
-      approvalStatus: 'approved',
     });
 
     expect(user?.id).toBeDefined();
@@ -85,7 +83,6 @@ describe('User Editing', () => {
       passwordHash: 'hashedpassword123',
       sector: 'TI',
       role: 'user',
-      approvalStatus: 'approved',
     });
 
     expect(user?.id).toBeDefined();
@@ -111,7 +108,6 @@ describe('User Editing', () => {
       passwordHash: 'oldhash123456',
       sector: 'TI',
       role: 'user',
-      approvalStatus: 'approved',
     });
 
     expect(user?.id).toBeDefined();
@@ -134,7 +130,6 @@ describe('User Editing', () => {
       passwordHash: 'hashedpassword123',
       sector: 'TI',
       role: 'user',
-      approvalStatus: 'approved',
     });
 
     expect(user?.id).toBeDefined();

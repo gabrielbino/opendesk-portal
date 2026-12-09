@@ -27,7 +27,7 @@ sobe inteiro com `docker compose up`, com dados de demonstração já populados.
 | API | tRPC v11, Express, Zod |
 | Dados | MySQL 8, Drizzle ORM |
 | Auth | Sessão via cookie (JWT `jose`) + permissões CRUD granulares |
-| Integrações | Serviço próprio de queries nomeadas · gateway WhatsApp (whatsapp-web.js) · coletor de arquivos |
+| Integrações | Serviço próprio de queries nomeadas · gateway WhatsApp (wppconnect) · coletor de arquivos · SMTP · Grafana |
 | Infra | Docker Compose · pnpm |
 
 ## 🏗️ Arquitetura
@@ -97,13 +97,23 @@ Docker do zero.
 
 ## 🧩 Módulos
 
-- **Suporte** — chamados com SLA, kanban, avaliações, chat.
+- **Suporte** — chamados (lista e kanban), avaliações, chat com fila de atendimento, imagens coladas
+  no chamado e **Indicadores** do atendimento (1ª resposta, tempo de resolução, nota, filtros e
+  drill-down).
 - **Desenvolvimento** — projetos, fases, tarefas diárias, gantt.
-- **Almoxarifado** — inventário de TI + **mapa interativo** (React Flow).
-- **Gestão de Negócios** — Comercial, Controle de Estoque (Superestocados · Rupturas · Validades),
-  Associativismo, Pescador (triagem/margem).
-- **Indicadores** — Pedidos por rede, **Monitor de Integrações** (arquivos + WhatsApp).
-- **Administração** — usuários, permissões CRUD, departamentos, comunicados, backup.
+- **Almoxarifado** — inventário de TI + **mapa interativo** (React Flow) com coleta e relatório.
+- **Gestão de Negócios** — Comercial (Associativismo, **Pedidos Cortados**, Envio de Parcial),
+  Controle de Estoque (Superestocados · Rupturas · Validades Curtas), **Formação de Preço** (wizard
+  com recálculo de MC/markup, ICMS com redução de base, ST, curva ABC), **Mapa de Compras**,
+  **Classificação de Fornecedores**, Contratos/Repasses (regras e apuração) e Pescador (triagem,
+  pedidos e histórico de preço).
+- **Indicadores** — Pedidos por rede, **Layouts de Integração**, Fabricantes, telas de **TV**,
+  **Monitor de Integrações** (arquivos + WhatsApp).
+- **Relatórios** — cadastro fiscal, estoque × quarentena, produtos do ERP, vendas por fabricante.
+- **Portal do Cliente** — área externa para a farmácia cliente: títulos e boletos (PDF), notas
+  (DANFE e XML), troca de loja, primeiro acesso por código de e-mail.
+- **Administração** — usuários, grupos e permissões CRUD, departamentos, comunicados, modelos de
+  e-mail, parâmetros, **monitoramento de infraestrutura** (Grafana) e backup remoto criptografado.
 
 ## ✅ Qualidade
 

@@ -46,7 +46,10 @@ export function MotivoDetalhesModal({ isOpen, onClose, motivo, uploadId }: Motiv
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="w-[95vw] sm:w-[90vw] md:w-[85vw] lg:w-[90vw] xl:w-[95vw] max-w-6xl max-h-[95vh] overflow-y-auto bg-gradient-to-br from-slate-50 via-white to-slate-50 p-0">
+      <DialogContent
+        padded={false}
+        className="max-h-[calc(100dvh-2rem)] w-[95vw] max-w-6xl overflow-y-auto bg-gradient-to-br from-slate-50 via-white to-slate-50 sm:w-[90vw] lg:w-[90vw] xl:w-[95vw]"
+      >
         {/* Header Premium */}
         <DialogHeader className="bg-gradient-to-r from-blue-600 via-blue-700 to-blue-800 -mx-6 -mt-6 px-4 sm:px-6 md:px-8 py-6 sm:py-8 rounded-t-lg relative overflow-hidden">
           <div className="absolute inset-0 opacity-10">

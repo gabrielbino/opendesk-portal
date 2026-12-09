@@ -1,6 +1,8 @@
 import { useLocation } from 'wouter';
 import { ReactNode } from 'react';
 import PanelHeader from '@/components/PanelHeader';
+import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 
 export interface SubmodulePageProps {
   /** Título do submódulo */
@@ -19,6 +21,14 @@ export interface SubmodulePageProps {
   children: ReactNode;
   /** Ações extras no header (botões, filtros) */
   headerActions?: ReactNode;
+  /**
+   * Sobrepõe o destino do "Voltar" por uma ação própria — para telas **mestre-detalhe**, onde a
+   * lista e o editor moram na MESMA rota. Sem isto, o editor precisaria de um segundo botão de
+   * voltar no corpo, e a tela passaria a ter duas setas dizendo coisas diferentes.
+   *
+   * Quando ausente, o comportamento é o de sempre: navegar para `backPath`.
+   */
+  onBack?: () => void;
 }
 
 /**
@@ -50,14 +60,15 @@ export default function SubmodulePage({
   backLabel,
   children,
   headerActions,
+  onBack,
 }: SubmodulePageProps) {
   const [, setLocation] = useLocation();
 
   return (
     <div className="min-h-screen w-full bg-[var(--background)]">
-      <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] space-y-6 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-6")}>
         <PanelHeader
-          onBack={() => setLocation(backPath)}
+          onBack={onBack ?? (() => setLocation(backPath))}
           backLabel={backLabel}
           icon={icon}
           iconBoxClassName={iconGradient}

@@ -3,7 +3,14 @@ import { Bell, Check, CheckCheck, Trash2, X, Package, AlertTriangle, Info, AtSig
 import { trpc } from '@/lib/trpc';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { cn } from '@/lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -93,6 +100,7 @@ const getNotificationColor = (type: NotificationType) => {
 
 export function NotificationBell() {
   const [isOpen, setIsOpen] = useState(false);
+  const [selected, setSelected] = useState<Notification | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const utils = trpc.useUtils();
 
@@ -158,7 +166,11 @@ export function NotificationBell() {
     }
     if (notification.actionUrl) {
       window.location.href = notification.actionUrl;
+      setIsOpen(false);
+      return;
     }
+    // Sem destino de navegação (ex.: avisos/broadcasts) → abre a mensagem completa em modal.
+    setSelected(notification);
     setIsOpen(false);
   };
 
@@ -242,7 +254,7 @@ export function NotificationBell() {
             </div>
 
             {/* Notifications List */}
-            <ScrollArea className="max-h-[400px]">
+            <div className="max-h-[70vh] overflow-y-auto overscroll-contain sm:max-h-96">
               {isLoading ? (
                 <div className="flex items-center justify-center py-8">
                   <div className="animate-spin rounded-full h-6 w-6 border-2 border-cyan-500 border-t-transparent" />
@@ -320,7 +332,7 @@ export function NotificationBell() {
                   ))}
                 </div>
               )}
-            </ScrollArea>
+            </div>
 
             {/* Footer */}
             {notifications.length > 0 && (
@@ -340,6 +352,22 @@ export function NotificationBell() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Modal — mensagem completa da notificação/aviso */}
+      <Dialog open={selected !== null} onOpenChange={(o) => !o && setSelected(null)}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <div className={cn("flex items-start gap-3 rounded-lg border p-3", selected ? getNotificationColor(selected.type) : "")}>
+              <div className="mt-0.5 shrink-0">{selected ? getNotificationIcon(selected.type) : null}</div>
+              <DialogTitle className="text-base leading-snug text-foreground">{selected?.title}</DialogTitle>
+            </div>
+          </DialogHeader>
+          <DialogDescription className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+            {selected?.message}
+          </DialogDescription>
+          {selected && <p className="text-xs text-muted-foreground">{formatTime(selected.createdAt)}</p>}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

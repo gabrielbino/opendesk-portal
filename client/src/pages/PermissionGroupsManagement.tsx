@@ -1,175 +1,83 @@
-import React, { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { contar, plural } from "@/lib/plural";
 import { trpc } from '@/lib/trpc';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
-import { Shield, Plus, Pencil, Trash2, Users, ChevronRight, ChevronDown, Eye, Edit, PlusCircle, Trash, Search } from 'lucide-react';
+import { Shield, Plus, Pencil, Trash2, Users, Search, Star, Info, X } from 'lucide-react';
 import PanelHeader from '@/components/PanelHeader';
-import { MODULES, ACTIONS, type ModulePermissions } from '@shared/permissions';
+import UserAvatar from '@/components/UserAvatar';
+import GrupoDetalheModal from '@/components/grupos/GrupoDetalheModal';
+import RegrasDeAcesso from '@/components/permissoes/RegrasDeAcesso';
+import PanelHeaderActions from '@/components/PanelHeaderActions';
+import EditorDeAcessos from '@/components/permissoes/EditorDeAcessos';
+import {
+  contarAcoes,
+  normalizarAcessos,
+  resumirGrupo,
+  SEM_ACESSO,
+  type AcessosPorModulo,
+} from '@shared/gruposPermissao';
+import { MODULES } from '@shared/permissions';
 import { useLocation } from 'wouter';
-
-/**
- * Tipo de permissões granulares por módulo
- */
-type GranularPermissions = Record<string, ModulePermissions>;
+import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
+import { useConfirmacao } from "@/hooks/useConfirmacao";
+import { casaBusca } from "@/lib/texto";
 
 interface PermissionGroupForm {
   name: string;
   description: string;
-  permissions: GranularPermissions;
+  permissions: AcessosPorModulo;
   isDefault: boolean;
 }
 
-/**
- * Hierarquia de módulos para exibição no card e no formulário.
- * Cada item pode ter children (sub-módulos).
+/*
+ * A hierarquia de módulos vem de **PERMISSION_TREE** (@shared/permissions) — a mesma fonte da
+ * atribuição por usuário e da visibilidade dos hubs na navegação. Módulo novo aparece aqui só
+ * entrando nela, como manda o checklist de wiring do CLAUDE.md, e o teste em
+ * `server/permissions-granular.test.ts` trava o esquecimento.
+ *
+ * Quem DESENHA a árvore de checkbox é o `EditorDeAcessos`, compartilhado com a modal de permissões
+ * de um usuário — eram duas implementações paralelas da mesma decisão, e tinham divergido no
+ * visual e no comportamento. As regras de manipulação (ligar ação, ligar módulo, estado do hub)
+ * são puras e vivem em `shared/gruposPermissao.ts`.
+ *
+ * O CARTÃO do grupo não desenha árvore nenhuma. Ele mostra o RESUMO por área (`resumirGrupo`) e a
+ * lista completa mora na modal de detalhe. A versão anterior desenhava as 22 folhas dentro de cada
+ * um dos 14 cartões — mais de 300 linhas de tela, e cada módulo novo do portal deixava os 14
+ * cartões mais altos de uma vez.
  */
-interface ModuleNode {
-  key: string;
-  label: string;
-  description?: string;
-  children?: ModuleNode[];
-}
 
-const MODULE_HIERARCHY: ModuleNode[] = [
-  { key: MODULES.SUPORTE, label: 'Suporte', description: 'Help Desk e chamados internos' },
-  { key: MODULES.DESENVOLVIMENTO, label: 'Desenvolvimento', description: 'Projetos, tarefas diárias e dashboard' },
-  { key: MODULES.ALMOXARIFADO, label: 'Almoxarifado', description: 'Inventário de TI e requisições de compra' },
-  {
-    key: MODULES.GESTAO_NEGOCIOS,
-    label: 'Gestão de Negócios',
-    description: 'Módulo pai — acesso ao hub de negócios',
-    children: [
-      { key: MODULES.COMERCIAL, label: 'Comercial', description: 'Cotações, pedidos e operações comerciais' },
-      { key: MODULES.SUPERESTOCADOS, label: 'Superestocados', description: 'Gestão de estoque excedente e campanhas' },
-      {
-        key: MODULES.CONTRATOS,
-        label: 'Contratos',
-        description: 'Gestão de contratos comerciais',
-        children: [
-          { key: MODULES.REPASSES, label: 'Repasses', description: 'Contratos de repasse e acordos' },
-        ],
-      },
-    ],
-  },
-];
-
-const ACTION_LABELS: Record<string, { label: string; icon: any; shortLabel: string }> = {
-  [ACTIONS.READ]: { label: 'Visualizar', icon: Eye, shortLabel: 'Ler' },
-  [ACTIONS.CREATE]: { label: 'Criar', icon: PlusCircle, shortLabel: 'Criar' },
-  [ACTIONS.UPDATE]: { label: 'Editar', icon: Edit, shortLabel: 'Editar' },
-  [ACTIONS.DELETE]: { label: 'Excluir', icon: Trash, shortLabel: 'Excluir' },
-};
-
-/** Flat labels for display in cards */
-const MODULE_LABELS: Record<string, string> = {
-  [MODULES.SUPORTE]: 'Suporte',
-  [MODULES.DESENVOLVIMENTO]: 'Desenvolvimento',
-  [MODULES.ALMOXARIFADO]: 'Almoxarifado',
-  [MODULES.GESTAO_NEGOCIOS]: 'Gestão de Negócios',
-  [MODULES.COMERCIAL]: 'Comercial',
-  [MODULES.SUPERESTOCADOS]: 'Superestocados',
-  [MODULES.CONTRATOS]: 'Contratos',
-  [MODULES.REPASSES]: 'Repasses',
-};
-
-const DEFAULT_MODULE_PERMS: ModulePermissions = {
-  create: false,
-  read: false,
-  update: false,
-  delete: false,
-};
-
-const FULL_MODULE_PERMS: ModulePermissions = {
-  create: true,
-  read: true,
-  update: true,
-  delete: true,
-};
-
-/** Retorna todos os módulos-folha (que possuem key real no MODULES) */
-function getAllModuleKeys(nodes: ModuleNode[]): string[] {
-  const result: string[] = [];
-  for (const node of nodes) {
-    if (Object.values(MODULES).includes(node.key as any)) {
-      result.push(node.key);
-    }
-    if (node.children) {
-      result.push(...getAllModuleKeys(node.children));
-    }
-  }
-  return result;
-}
-
-/** Verifica se um nó é um módulo real (existe no MODULES) */
-function isRealModule(key: string): boolean {
-  return Object.values(MODULES).includes(key as any);
-}
-
-/**
- * Normaliza permissões de qualquer formato (boolean legado ou granular) para o formato granular
- */
-function normalizeToGranular(permissions: any): GranularPermissions {
-  if (!permissions) return {};
-  
-  const parsed = typeof permissions === 'string' ? JSON.parse(permissions) : permissions;
-  const result: GranularPermissions = {};
-  
-  for (const [key, value] of Object.entries(parsed)) {
-    if (!isRealModule(key)) continue;
-    
-    if (typeof value === 'boolean') {
-      result[key] = value ? { ...FULL_MODULE_PERMS } : { ...DEFAULT_MODULE_PERMS };
-    } else if (typeof value === 'object' && value !== null) {
-      const v = value as any;
-      result[key] = {
-        create: v.create === true,
-        read: v.read === true,
-        update: v.update === true,
-        delete: v.delete === true,
-      };
-    }
-  }
-  
-  return result;
-}
-
-/** Conta quantos módulos têm pelo menos uma permissão ativa */
-function countActiveModules(permissions: GranularPermissions): number {
-  return Object.values(permissions).filter(p => p.create || p.read || p.update || p.delete).length;
-}
-
-/** Conta total de ações ativas */
-function countActiveActions(permissions: GranularPermissions): number {
-  return Object.values(permissions).reduce((acc, p) => {
-    return acc + (p.create ? 1 : 0) + (p.read ? 1 : 0) + (p.update ? 1 : 0) + (p.delete ? 1 : 0);
-  }, 0);
+/** Todos os módulos zerados — o ponto de partida do formulário de criação. */
+function acessosVazios(): AcessosPorModulo {
+  const saida: AcessosPorModulo = {};
+  for (const m of Object.values(MODULES)) saida[m] = { ...SEM_ACESSO };
+  return saida;
 }
 
 export default function PermissionGroupsManagement() {
   const [, navigate] = useLocation();
+  const confirmacao = useConfirmacao();
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<number | null>(null);
   const [isUsersModalOpen, setIsUsersModalOpen] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
+  const [detalheGroupId, setDetalheGroupId] = useState<number | null>(null);
   const [usersSearchQuery, setUsersSearchQuery] = useState('');
-  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
-
-  const defaultPermissions: GranularPermissions = {};
-  Object.values(MODULES).forEach(m => { defaultPermissions[m] = { ...DEFAULT_MODULE_PERMS }; });
+  const [buscaGrupo, setBuscaGrupo] = useState('');
+  const [regrasAbertas, setRegrasAbertas] = useState(false);
 
   const [formData, setFormData] = useState<PermissionGroupForm>({
     name: '',
     description: '',
-    permissions: { ...defaultPermissions },
+    permissions: acessosVazios(),
     isDefault: false,
   });
 
@@ -184,6 +92,17 @@ export default function PermissionGroupsManagement() {
   const createMutation = trpc.permissionGroups.create.useMutation();
   const updateMutation = trpc.permissionGroups.update.useMutation();
   const deleteMutation = trpc.permissionGroups.delete.useMutation();
+  const definirPadraoMutation = trpc.permissionGroups.definirPadrao.useMutation();
+
+  const grupoPadrao = groups.find((g: any) => g.isDefault) ?? null;
+  const grupoDetalhe = groups.find((g: any) => g.id === detalheGroupId) ?? null;
+
+  const gruposVisiveis = useMemo(() => {
+    if (!buscaGrupo.trim()) return groups;
+    return groups.filter((g: any) =>
+      casaBusca(g.name, buscaGrupo) || casaBusca(g.description || '', buscaGrupo),
+    );
+  }, [groups, buscaGrupo]);
 
   // Filter users based on search query
   const filteredUsers = groupUsers.filter((user: any) =>
@@ -243,713 +162,532 @@ export default function PermissionGroupsManagement() {
     }
   };
 
-  const handleDelete = async (id: number, name: string) => {
-    if (!confirm(`Tem certeza que deseja excluir o grupo "${name}"? Os usuários com este grupo perderão a atribuição.`)) {
-      return;
-    }
+  const handleDelete = (grupo: any) => {
+    const usuarios = grupo.userCount ?? 0;
+    confirmacao.confirmar({
+      title: `Excluir o grupo "${grupo.name}"?`,
+      description: [
+        /*
+          Atenção: com o grupo sendo referência viva, excluir TIRA o acesso de quem está nele —
+          antes as permissões ficavam copiadas na linha de cada um e sobreviviam à exclusão. O
+          texto mudou junto com o modelo; dizer "continuam valendo" agora seria mentira, e é a
+          frase que o admin lê antes de confirmar.
+        */
+        usuarios > 0
+          ? `${contar(usuarios, 'usuário', 'usuários')} ${plural(usuarios, 'perde', 'perdem')} tudo o que este grupo concede. Só continua valendo o que ${plural(usuarios, 'tiver', 'tiverem')} recebido individualmente.`
+          : 'Nenhum usuário está neste grupo.',
+        grupo.isDefault
+          ? 'Ele é o grupo PADRÃO: sem ele, quem se cadastrar pelo portal passa a entrar sem acesso a nenhum módulo.'
+          : '',
+        'Não dá para desfazer.',
+      ].filter(Boolean).join(' '),
+      confirmLabel: 'Excluir',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await deleteMutation.mutateAsync({ id: grupo.id });
+          toast.success('Grupo excluído com sucesso');
+          setDetalheGroupId(null);
+          refetch();
+        } catch (error: any) {
+          toast.error(error.message || 'Erro ao excluir grupo');
+          /* Relança para a modal continuar aberta: fechar após a falha daria a impressão de que
+             o grupo foi excluído. */
+          throw error;
+        }
+      },
+    });
+  };
 
-    try {
-      await deleteMutation.mutateAsync({ id });
-      toast.success('Grupo excluído com sucesso');
-      refetch();
-    } catch (error: any) {
-      toast.error(error.message || 'Erro ao excluir grupo');
-    }
+  /**
+   * Trocar o grupo padrão passa por confirmação porque a consequência não acontece na tela: a
+   * partir do clique, TODA pessoa que se cadastrar com um e-mail do domínio entra com estes
+   * acessos, sem ninguém revisar. O texto diz o tamanho do que se está concedendo.
+   */
+  const pedirTornarPadrao = (grupo: any) => {
+    const resumo = resumirGrupo(grupo.permissions);
+    confirmacao.confirmar({
+      title: `Usar "${grupo.name}" como grupo padrão?`,
+      description:
+        `Quem se cadastrar pelo portal passa a entrar direto neste grupo, com ${contar(resumo.modulos, 'módulo', 'módulos')} liberado${resumo.modulos === 1 ? '' : 's'}, sem aprovação de ninguém.` +
+        (grupoPadrao ? ` "${grupoPadrao.name}" deixa de ser o padrão.` : '') +
+        ' Quem já tem conta não é afetado.',
+      confirmLabel: 'Definir como padrão',
+      onConfirm: async () => {
+        await definirPadraoMutation.mutateAsync({ id: grupo.id });
+        toast.success(`"${grupo.name}" agora é o grupo padrão`);
+        refetch();
+      },
+    });
+  };
+
+  const pedirRemoverPadrao = () => {
+    confirmacao.confirmar({
+      title: 'Deixar de atribuir grupo automaticamente?',
+      description:
+        'Contas novas voltam a entrar sem acesso a nenhum módulo, esperando um admin conceder a dedo. Quem já tem conta não é afetado.',
+      confirmLabel: 'Remover padrão',
+      destructive: true,
+      onConfirm: async () => {
+        await definirPadraoMutation.mutateAsync({ id: null });
+        toast.success('Nenhum grupo é padrão agora');
+        refetch();
+      },
+    });
   };
 
   const openEditDialog = (group: any) => {
     setEditingGroupId(group.id);
-    const perms = normalizeToGranular(group.permissions);
-    // Garantir que todos os módulos existam no objeto
-    const fullPerms: GranularPermissions = {};
-    Object.values(MODULES).forEach(m => {
-      fullPerms[m] = perms[m] || { ...DEFAULT_MODULE_PERMS };
-    });
     setFormData({
       name: group.name,
       description: group.description || '',
-      permissions: fullPerms,
+      permissions: normalizarAcessos(group.permissions),
       isDefault: group.isDefault || false,
     });
-    // Expandir módulos que têm permissões ativas
-    const expanded: Record<string, boolean> = {};
-    Object.entries(fullPerms).forEach(([key, p]) => {
-      if (p.create || p.read || p.update || p.delete) {
-        expanded[key] = true;
-      }
-    });
-    setExpandedModules(expanded);
     setIsEditDialogOpen(true);
   };
 
   const resetForm = () => {
-    const defaultPerms: GranularPermissions = {};
-    Object.values(MODULES).forEach(m => { defaultPerms[m] = { ...DEFAULT_MODULE_PERMS }; });
     setFormData({
       name: '',
       description: '',
-      permissions: defaultPerms,
+      permissions: acessosVazios(),
       isDefault: false,
     });
     setEditingGroupId(null);
-    setExpandedModules({});
   };
 
-  /** Toggle uma ação específica de um módulo */
-  const toggleAction = (module: string, action: string) => {
-    setFormData(prev => {
-      const modulePerms = prev.permissions[module] || { ...DEFAULT_MODULE_PERMS };
-      return {
-        ...prev,
-        permissions: {
-          ...prev.permissions,
-          [module]: {
-            ...modulePerms,
-            [action]: !(modulePerms as any)[action],
-          },
-        },
-      };
-    });
-  };
+  /** O miolo compartilhado pelas modais de criar e editar — o mesmo formulário nas duas. */
+  const renderFormBody = (prefix: string) => (
+    <div className="space-y-5 px-4 py-4 sm:px-6">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor={`${prefix}-name`} className="text-sm font-medium text-foreground">Nome do grupo *</Label>
+          <Input
+            id={`${prefix}-name`}
+            value={formData.name}
+            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+            placeholder="Ex: Suporte, Gerente, Trade"
+            className="h-11 sm:h-10"
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${prefix}-description`} className="text-sm font-medium text-foreground">Descrição</Label>
+          <Input
+            id={`${prefix}-description`}
+            value={formData.description}
+            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+            placeholder="Propósito deste grupo"
+            className="h-11 sm:h-10"
+          />
+        </div>
+      </div>
 
-  /** Toggle todas as ações de um módulo */
-  const toggleAllActions = (module: string) => {
-    setFormData(prev => {
-      const modulePerms = prev.permissions[module] || { ...DEFAULT_MODULE_PERMS };
-      const hasAny = modulePerms.create || modulePerms.read || modulePerms.update || modulePerms.delete;
-      return {
-        ...prev,
-        permissions: {
-          ...prev.permissions,
-          [module]: hasAny ? { ...DEFAULT_MODULE_PERMS } : { ...FULL_MODULE_PERMS },
-        },
-      };
-    });
-  };
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Label className="text-sm font-medium text-foreground">Acessos</Label>
+          <Badge variant="secondary" className="text-xs">
+            {contar(contarAcoes(formData.permissions), "ação", "ações")}{" "}
+            {plural(contarAcoes(formData.permissions), "ativa", "ativas")}
+          </Badge>
+        </div>
+        {/* A MESMA árvore da modal de permissões do usuário. Eram duas implementações paralelas
+            da mesma decisão, e tinham divergido no visual e no comportamento. */}
+        <EditorDeAcessos
+          valor={formData.permissions}
+          aoMudar={(permissions) => setFormData((f) => ({ ...f, permissions }))}
+          prefixoId={prefix}
+        />
+      </div>
 
-  /** Toggle expandir/colapsar módulo no formulário */
-  const toggleExpand = (module: string) => {
-    setExpandedModules(prev => ({ ...prev, [module]: !prev[module] }));
-  };
-
-  /** Renderiza a hierarquia de módulos no card (somente leitura, compacto) */
-  const renderCardPermissions = (permissions: GranularPermissions) => {
-    const renderNodes = (nodes: ModuleNode[], indent: number = 0): React.ReactNode[] => {
-      const elements: React.ReactNode[] = [];
-      for (const node of nodes) {
-        const modulePerms = permissions[node.key];
-        const hasAny = modulePerms && (modulePerms.create || modulePerms.read || modulePerms.update || modulePerms.delete);
-        
-        if (node.children) {
-          // Verificar se algum filho está ativo
-          const childKeys = getAllModuleKeys(node.children);
-          const anyChildActive = childKeys.some(k => {
-            const p = permissions[k];
-            return p && (p.create || p.read || p.update || p.delete);
-          });
-          const parentActive = hasAny || anyChildActive;
-
-          elements.push(
-            <div key={node.key} className="space-y-0.5">
-              <div className="flex items-center gap-1.5 text-sm" style={{ paddingLeft: `${indent * 16}px` }}>
-                <ChevronRight size={12} className="text-muted-foreground" />
-                <span className={`font-medium ${parentActive ? 'text-foreground' : 'text-muted-foreground'}`}>
-                  {node.label}
-                </span>
-                {hasAny && (
-                  <span className="text-xs text-muted-foreground ml-1">
-                    ({[modulePerms.read && 'L', modulePerms.create && 'C', modulePerms.update && 'E', modulePerms.delete && 'X'].filter(Boolean).join('')})
-                  </span>
-                )}
-              </div>
-              {renderNodes(node.children, indent + 1)}
-            </div>
-          );
-        } else {
-          const activeActions = modulePerms
-            ? [modulePerms.read && 'L', modulePerms.create && 'C', modulePerms.update && 'E', modulePerms.delete && 'X'].filter(Boolean)
-            : [];
-          
-          elements.push(
-            <div key={node.key} className="flex items-center gap-2 text-sm" style={{ paddingLeft: `${indent * 16}px` }}>
-              <div className={`w-2 h-2 rounded-full ${hasAny ? 'bg-green-500' : 'bg-muted-foreground/30'}`} />
-              <span className={hasAny ? 'text-foreground' : 'text-muted-foreground'}>
-                {node.label}
-              </span>
-              {activeActions.length > 0 && (
-                <span className="text-xs text-muted-foreground">
-                  ({activeActions.join('')})
-                </span>
-              )}
-            </div>
-          );
-        }
-      }
-      return elements;
-    };
-
-    return renderNodes(MODULE_HIERARCHY);
-  };
-
-  /** Renderiza a hierarquia de módulos no formulário (checkboxes granulares) */
-  const renderFormPermissions = (prefix: string) => {
-    const renderNodes = (nodes: ModuleNode[], indent: number = 0): React.ReactNode[] => {
-      const elements: React.ReactNode[] = [];
-      for (const node of nodes) {
-        const modulePerms = formData.permissions[node.key] || { ...DEFAULT_MODULE_PERMS };
-        const hasAny = modulePerms.create || modulePerms.read || modulePerms.update || modulePerms.delete;
-        const isExpanded = expandedModules[node.key] || false;
-        const activeCount = Object.values(modulePerms).filter(Boolean).length;
-
-        if (node.children && isRealModule(node.key)) {
-          // Módulo pai com filhos E que é um módulo real
-          elements.push(
-            <div key={node.key} className="space-y-1" style={{ marginLeft: indent > 0 ? '1rem' : undefined }}>
-              <div className={`rounded-md border transition-colors ${
-                hasAny ? 'border-primary/30 bg-primary/5' : 'border-border/50 bg-transparent'
-              }`}>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => toggleExpand(node.key)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleExpand(node.key); } }}
-                  className="flex items-center w-full gap-2 px-3 py-2.5 cursor-pointer hover:bg-muted/30 rounded-md transition-colors"
-                >
-                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                    <Checkbox
-                      id={`${prefix}-module-${node.key}`}
-                      checked={hasAny}
-                      onCheckedChange={() => toggleAllActions(node.key)}
-                    />
-                  </span>
-                  {isExpanded ? <ChevronDown size={14} className="text-muted-foreground shrink-0" /> : <ChevronRight size={14} className="text-muted-foreground shrink-0" />}
-                  <span className="text-sm font-medium text-foreground flex-1 text-left truncate">
-                    {node.label}
-                  </span>
-                  {hasAny && (
-                    <span className="text-[10px] text-primary font-medium shrink-0">
-                      {activeCount}/4
-                    </span>
-                  )}
-                </div>
-                {isExpanded && (
-                  <div className="px-3 pb-2.5 pt-0">
-                    {node.description && (
-                      <p className="text-xs text-muted-foreground mb-2 ml-9">{node.description}</p>
-                    )}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 ml-9">
-                      {Object.entries(ACTION_LABELS).map(([action, { shortLabel, icon: Icon }]) => (
-                        <label
-                          key={action}
-                          htmlFor={`${prefix}-${node.key}-${action}`}
-                          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md cursor-pointer text-xs transition-colors ${
-                            (modulePerms as any)[action] ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted/50 text-muted-foreground'
-                          }`}
-                        >
-                          <Checkbox
-                            id={`${prefix}-${node.key}-${action}`}
-                            checked={(modulePerms as any)[action] || false}
-                            onCheckedChange={() => toggleAction(node.key, action)}
-                            className="h-3.5 w-3.5"
-                          />
-                          <Icon size={11} />
-                          {shortLabel}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-              {renderNodes(node.children, indent + 1)}
-            </div>
-          );
-        } else if (node.children) {
-          // Grupo organizacional sem módulo real
-          elements.push(
-            <div key={node.key} className="space-y-1" style={{ marginLeft: indent > 0 ? '1rem' : undefined }}>
-              <div className="flex items-center gap-1.5 px-3 py-1.5">
-                <ChevronRight size={14} className="text-muted-foreground" />
-                <span className="text-sm font-semibold text-foreground">{node.label}</span>
-              </div>
-              {renderNodes(node.children, indent + 1)}
-            </div>
-          );
-        } else {
-          // Módulo folha (sem filhos)
-          elements.push(
-            <div key={node.key} className="space-y-1" style={{ marginLeft: indent > 0 ? '1rem' : undefined }}>
-              <div className={`rounded-md border transition-colors ${
-                hasAny ? 'border-primary/30 bg-primary/5' : 'border-border/50 bg-transparent'
-              }`}>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => toggleExpand(node.key)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleExpand(node.key); } }}
-                  className="flex items-center w-full gap-2 px-3 py-2.5 cursor-pointer hover:bg-muted/30 rounded-md transition-colors"
-                >
-                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                    <Checkbox
-                      id={`${prefix}-module-${node.key}`}
-                      checked={hasAny}
-                      onCheckedChange={() => toggleAllActions(node.key)}
-                    />
-                  </span>
-                  {isExpanded ? <ChevronDown size={14} className="text-muted-foreground shrink-0" /> : <ChevronRight size={14} className="text-muted-foreground shrink-0" />}
-                  <span className="text-sm font-medium text-foreground flex-1 text-left truncate">
-                    {node.label}
-                  </span>
-                  {hasAny && (
-                    <span className="text-[10px] text-primary font-medium shrink-0">
-                      {activeCount}/4
-                    </span>
-                  )}
-                </div>
-                {isExpanded && (
-                  <div className="px-3 pb-2.5 pt-0">
-                    {node.description && (
-                      <p className="text-xs text-muted-foreground mb-2 ml-9">{node.description}</p>
-                    )}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 ml-9">
-                      {Object.entries(ACTION_LABELS).map(([action, { shortLabel, icon: Icon }]) => (
-                        <label
-                          key={action}
-                          htmlFor={`${prefix}-${node.key}-${action}`}
-                          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md cursor-pointer text-xs transition-colors ${
-                            (modulePerms as any)[action] ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted/50 text-muted-foreground'
-                          }`}
-                        >
-                          <Checkbox
-                            id={`${prefix}-${node.key}-${action}`}
-                            checked={(modulePerms as any)[action] || false}
-                            onCheckedChange={() => toggleAction(node.key, action)}
-                            className="h-3.5 w-3.5"
-                          />
-                          <Icon size={11} />
-                          {shortLabel}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        }
-      }
-      return elements;
-    };
-
-    return renderNodes(MODULE_HIERARCHY);
-  };
+      <div className="flex items-start gap-3 rounded-lg border border-border/50 bg-muted/30 p-3">
+        <Checkbox
+          id={`${prefix}-isDefault`}
+          checked={formData.isDefault}
+          onCheckedChange={(checked) => setFormData({ ...formData, isDefault: checked as boolean })}
+          className="mt-0.5"
+        />
+        <div>
+          <label htmlFor={`${prefix}-isDefault`} className="cursor-pointer text-sm font-medium leading-none">
+            Usar como grupo padrão
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Quem se cadastrar pelo portal entra direto neste grupo, sem esperar liberação.
+            {grupoPadrao && !formData.isDefault && ` Hoje o padrão é "${grupoPadrao.name}".`}
+            {grupoPadrao && formData.isDefault && grupoPadrao.id !== editingGroupId &&
+              ` "${grupoPadrao.name}" deixa de ser o padrão.`}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-4")}>
         <PanelHeader
           onBack={() => navigate('/admin/usuarios')}
           backLabel="Usuários"
           icon={Shield}
-          title="Grupos de Permissões"
-          subtitle="Gerencie perfis de acesso com permissões granulares"
+          title="Grupos de Acesso"
+          subtitle="Perfis de permissão reutilizáveis"
           color="indigo"
           actions={
-            <Button
-              size="sm"
-              className="shrink-0 gap-1.5 text-xs"
-              onClick={() => {
-                resetForm();
-                setIsCreateDialogOpen(true);
-              }}
-            >
-              <Plus size={14} />
-              <span className="hidden sm:inline">Novo Grupo</span>
-              <span className="sm:hidden">Novo</span>
-            </Button>
+            <>
+              {/* Botão "Regras" no padrão dos painéis — a explicação do modelo mora na tela que
+                  o aplica, não só num doc que ninguém abre na hora de conceder acesso. */}
+              <PanelHeaderActions onRegras={() => setRegrasAbertas(true)} />
+              <Button
+                size="sm"
+                className="shrink-0 gap-1.5 text-xs"
+                onClick={() => {
+                  resetForm();
+                  setIsCreateDialogOpen(true);
+                }}
+              >
+                <Plus size={14} />
+                <span className="hidden sm:inline">Novo grupo</span>
+                <span className="sm:hidden">Novo</span>
+              </Button>
+            </>
           }
         />
 
-        {/* Legend */}
-        <div className="mb-6 flex flex-wrap items-center gap-3 sm:gap-4 text-xs text-muted-foreground bg-muted/30 rounded-lg px-3 sm:px-4 py-2 border border-border/50">
-          <span className="font-medium">Legenda:</span>
-          <span>L = Ler</span>
-          <span>C = Criar</span>
-          <span>E = Editar</span>
-          <span>X = Excluir</span>
+        {/*
+          O que "Padrão" significa, dito na tela.
+          O selo existia antes sem efeito nenhum no código — e sem nada que explicasse o que ele
+          prometia. Agora ele decide em que grupo cai quem se cadastra sozinho, o que é uma decisão
+          de segurança: a faixa nomeia o grupo vigente e dá o caminho para trocar ou desligar.
+        */}
+        <div className={cn(
+          "flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:gap-3 sm:px-4",
+          grupoPadrao
+            ? "border-amber-200 bg-amber-50/60 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+            : "border-border bg-muted/30 text-muted-foreground",
+        )}>
+          {grupoPadrao ? <Star size={14} className="shrink-0 fill-current" /> : <Info size={14} className="shrink-0" />}
+          <p className="min-w-0 flex-1">
+            {grupoPadrao ? (
+              <>
+                Quem se cadastra pelo portal entra em{" "}
+                <strong className="font-semibold">{grupoPadrao.name}</strong> automaticamente.
+              </>
+            ) : (
+              <>Nenhum grupo é padrão: contas novas entram sem acesso a módulo nenhum, esperando liberação manual.</>
+            )}
+          </p>
+          {grupoPadrao && (
+            <button
+              onClick={pedirRemoverPadrao}
+              className="shrink-0 self-start font-medium underline underline-offset-2 hover:no-underline sm:self-auto"
+            >
+              Remover padrão
+            </button>
+          )}
         </div>
 
-        {/* Groups Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {groups.map((group: any) => {
-            const permissions = normalizeToGranular(group.permissions);
-            const moduleCount = countActiveModules(permissions);
-            const actionCount = countActiveActions(permissions);
+        {/* Busca de grupos: a lista cresce com a empresa, não com o catálogo de módulos. */}
+        {groups.length > 4 && (
+          <div className="relative">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={buscaGrupo}
+              onChange={(e) => setBuscaGrupo(e.target.value)}
+              placeholder="Buscar grupo…"
+              className="h-10 pl-9"
+            />
+            {buscaGrupo && (
+              <button
+                onClick={() => setBuscaGrupo('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Cartões */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {gruposVisiveis.map((group: any) => {
+            const resumo = resumirGrupo(group.permissions);
             const userCount = group.userCount ?? 0;
+            const areasVisiveis = resumo.areas.slice(0, 3);
+            const restantes = resumo.areas.length - areasVisiveis.length;
 
             return (
-              <Card key={group.id} className="bg-card hover:shadow-lg transition-shadow">
-                <CardHeader className="p-4 pb-3">
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <CardTitle className="text-foreground flex items-center gap-2 text-base">
-                        <Shield size={18} />
-                        {group.name}
-                      </CardTitle>
-                      {group.description && (
-                        <CardDescription className="mt-1">
-                          {group.description}
-                        </CardDescription>
-                      )}
+              <div
+                key={group.id}
+                className="flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-shadow hover:shadow-md"
+              >
+                {/*
+                  O corpo inteiro abre o detalhe. O alvo grande é o que substitui a árvore que o
+                  cartão desenhava: em vez de mostrar tudo sempre, mostra o resumo e leva ao resto.
+                */}
+                <button
+                  type="button"
+                  onClick={() => setDetalheGroupId(group.id)}
+                  className="flex-1 space-y-3 p-4 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+                >
+                  <div className="flex items-start gap-2">
+                    <Shield size={17} className="mt-0.5 shrink-0 text-indigo-500" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-foreground">{group.name}</p>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
+                        {group.description || 'Sem descrição.'}
+                      </p>
                     </div>
                     {group.isDefault && (
-                      <span className="text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-medium">
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-400">
+                        <Star size={10} className="fill-current" />
                         Padrão
                       </span>
                     )}
                   </div>
-                </CardHeader>
-                <CardContent className="p-4 pt-0">
-                  <div className="space-y-3">
-                    {/* User Count & Permission Count */}
-                    <div className="space-y-2">
-                      <button
-                        onClick={() => handleOpenUsersModal(group.id)}
-                        className="flex items-center gap-2 text-sm text-muted-foreground hover:text-primary hover:underline cursor-pointer transition-colors"
-                      >
-                        <Users size={16} />
-                        <span>{userCount} usuário{userCount !== 1 ? 's' : ''}</span>
-                      </button>
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Shield size={16} />
-                        <span>{moduleCount} módulo{moduleCount !== 1 ? 's' : ''} · {actionCount} aç{actionCount !== 1 ? 'ões' : 'ão'}</span>
-                      </div>
-                    </div>
 
-                    {/* Permission Hierarchy */}
-                    <div className="space-y-1">
-                      {renderCardPermissions(permissions)}
+                  {/*
+                    Resumo por ÁREA. A altura do cartão passa a depender do que o grupo concede (no
+                    máximo 3 chips + "+N"), não do tamanho do catálogo de módulos do portal.
+                  */}
+                  {resumo.areas.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {areasVisiveis.map((a) => (
+                        <span
+                          key={a.label}
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-foreground"
+                        >
+                          <span className="max-w-[10rem] truncate">{a.label}</span>
+                          <span className="tabular-nums text-muted-foreground">
+                            {a.concedidas}/{a.total}
+                          </span>
+                        </span>
+                      ))}
+                      {restantes > 0 && (
+                        <span className="inline-flex items-center rounded-md border border-dashed border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                          +{restantes}
+                        </span>
+                      )}
                     </div>
+                  ) : (
+                    <p className="text-[11px] italic text-muted-foreground">
+                      Não concede nenhum módulo.
+                    </p>
+                  )}
 
-                    {/* Actions */}
-                    <div className="flex gap-2 pt-3 border-t">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openEditDialog(group)}
-                        className="flex-1"
-                      >
-                        <Pencil size={14} className="mr-1" />
-                        Editar
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleDelete(group.id, group.name)}
-                        className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                      >
-                        <Trash2 size={14} />
-                      </Button>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+                  <p className="text-xs text-muted-foreground">
+                    {contar(resumo.modulos, 'módulo', 'módulos')} ·{' '}
+                    {contar(resumo.acoes, 'ação', 'ações')}
+                  </p>
+                </button>
+
+                <div className="flex items-center gap-1 border-t border-border px-2 py-2">
+                  <button
+                    onClick={() => handleOpenUsersModal(group.id)}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    title="Ver quem está no grupo"
+                  >
+                    <Users size={14} className="shrink-0" />
+                    <span className="truncate">{contar(userCount, 'usuário', 'usuários')}</span>
+                  </button>
+                  {!group.isDefault && (
+                    <button
+                      onClick={() => pedirTornarPadrao(group)}
+                      className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-500/10"
+                      title="Tornar este o grupo padrão"
+                    >
+                      <Star size={14} />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => openEditDialog(group)}
+                    className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    title="Editar grupo"
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    onClick={() => handleDelete(group)}
+                    className="rounded-md p-2 text-red-500 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10"
+                    title="Excluir grupo"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
             );
           })}
 
-          {groups.length === 0 && (
-            <div className="col-span-full text-center py-12">
-              <Shield size={48} className="mx-auto text-muted-foreground/70 mb-4" />
-              <p className="text-muted-foreground text-lg">Nenhum grupo criado ainda</p>
-              <p className="text-muted-foreground/70 text-sm mt-2">Crie grupos para facilitar o gerenciamento de permissões</p>
+          {gruposVisiveis.length === 0 && (
+            <div className="col-span-full py-12 text-center">
+              <Shield size={40} className="mx-auto mb-3 text-muted-foreground/60" />
+              <p className="font-medium text-foreground">
+                {groups.length === 0 ? 'Nenhum grupo criado ainda' : 'Nenhum grupo com esse nome'}
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {groups.length === 0
+                  ? 'Grupos poupam repetir a mesma combinação de acessos em cada pessoa.'
+                  : 'Tente outro termo.'}
+              </p>
             </div>
           )}
         </div>
 
-        {/* Create Dialog */}
+        <GrupoDetalheModal
+          aberto={!!grupoDetalhe}
+          aoFechar={() => setDetalheGroupId(null)}
+          grupo={grupoDetalhe}
+          aoEditar={() => {
+            if (!grupoDetalhe) return;
+            setDetalheGroupId(null);
+            openEditDialog(grupoDetalhe);
+          }}
+          aoTornarPadrao={() => {
+            if (!grupoDetalhe) return;
+            pedirTornarPadrao(grupoDetalhe);
+          }}
+        />
+
+        {/* Criar */}
         <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
-          <DialogContent className="bg-card border-border text-foreground w-full max-w-[calc(100%-2rem)] sm:max-w-2xl lg:max-w-3xl !p-0 !gap-0 max-h-[90vh] sm:max-h-[85vh] !grid-rows-[auto_auto_1fr_auto_auto] !grid">
-            {/* Modal Header */}
-            <div className="px-4 sm:px-6 pt-5 pb-4">
+          <DialogContent padded={false} className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden sm:max-w-2xl lg:max-w-3xl">
+            <div className="px-4 pb-4 pr-10 pt-5 sm:px-6 sm:pr-12">
               <DialogHeader>
-                <DialogTitle className="text-lg font-semibold">Criar Novo Grupo</DialogTitle>
-                <DialogDescription className="text-xs sm:text-sm mt-0.5">
-                  Defina permissões granulares por módulo
+                <DialogTitle className="text-lg font-semibold">Novo grupo de acesso</DialogTitle>
+                <DialogDescription className="mt-0.5 text-xs sm:text-sm">
+                  Escolha os módulos que este perfil abre
                 </DialogDescription>
               </DialogHeader>
             </div>
 
             <Separator />
 
-            {/* Modal Body - Scrollable */}
-            <div className="flex-1 min-h-0 overflow-y-auto">
-              <div className="px-4 sm:px-6 py-4 space-y-5">
-                {/* Nome e Descrição */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="name" className="text-foreground text-sm font-medium">Nome do Grupo *</Label>
-                    <Input
-                      id="name"
-                      value={formData.name}
-                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                      placeholder="Ex: Suporte, Gerente, Trade"
-                      className="bg-background border-border"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="description" className="text-foreground text-sm font-medium">Descrição</Label>
-                    <Input
-                      id="description"
-                      value={formData.description}
-                      onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                      placeholder="Propósito deste grupo"
-                      className="bg-background border-border"
-                    />
-                  </div>
-                </div>
-
-                {/* Permissões */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-foreground text-sm font-medium">Permissões de Módulos</Label>
-                    <Badge variant="secondary" className="text-xs">
-                      {countActiveActions(formData.permissions)} aç{countActiveActions(formData.permissions) !== 1 ? 'ões' : 'ão'} ativa{countActiveActions(formData.permissions) !== 1 ? 's' : ''}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Clique no checkbox para ativar/desativar todas as ações. Expanda para configurar individualmente.
-                  </p>
-                  <div className="space-y-2 border border-border rounded-lg p-3 sm:p-4 bg-muted/20">
-                    {renderFormPermissions('create')}
-                  </div>
-                </div>
-
-                {/* Grupo padrão */}
-                <div className="flex items-start gap-3 p-3 rounded-lg bg-muted/30 border border-border/50">
-                  <Checkbox
-                    id="isDefault"
-                    checked={formData.isDefault}
-                    onCheckedChange={(checked) => setFormData({ ...formData, isDefault: checked as boolean })}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <label
-                      htmlFor="isDefault"
-                      className="text-sm font-medium leading-none cursor-pointer"
-                    >
-                      Grupo padrão
-                    </label>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Atribuído automaticamente a novos usuários
-                    </p>
-                  </div>
-                </div>
-              </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              {renderFormBody('create')}
             </div>
 
             <Separator />
 
-            {/* Modal Footer */}
-            <div className="flex-shrink-0 px-4 sm:px-6 py-4">
-              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setIsCreateDialogOpen(false)}
-                  className="bg-transparent border-border text-foreground hover:bg-accent"
-                >
-                  Cancelar
-                </Button>
-                <Button
-                  onClick={handleCreate}
-                  disabled={createMutation.isPending}
-                  className="bg-primary text-primary-foreground font-semibold hover:opacity-90"
-                >
-                  {createMutation.isPending ? 'Criando...' : 'Criar Grupo'}
-                </Button>
-              </div>
+            <div className="flex shrink-0 flex-col-reverse gap-2 px-4 py-4 sm:flex-row sm:justify-end sm:px-6">
+              <Button variant="outline" onClick={() => setIsCreateDialogOpen(false)}>
+                Cancelar
+              </Button>
+              <Button onClick={handleCreate} disabled={createMutation.isPending}>
+                {createMutation.isPending ? 'Criando…' : 'Criar grupo'}
+              </Button>
             </div>
           </DialogContent>
         </Dialog>
 
-        {/* Edit Dialog */}
+        {/* Editar */}
         <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-          <DialogContent className="bg-card border-border text-foreground w-full max-w-[calc(100%-2rem)] sm:max-w-2xl lg:max-w-3xl !p-0 !gap-0 max-h-[90vh] sm:max-h-[85vh] !grid-rows-[auto_auto_1fr_auto_auto] !grid">
-            {/* Modal Header */}
-            <div className="px-4 sm:px-6 pt-5 pb-4">
+          <DialogContent padded={false} className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden sm:max-w-2xl lg:max-w-3xl">
+            <div className="px-4 pb-4 pr-10 pt-5 sm:px-6 sm:pr-12">
               <DialogHeader>
-                <DialogTitle className="text-lg font-semibold">Editar Grupo</DialogTitle>
-                <DialogDescription className="text-xs sm:text-sm mt-0.5">
-                  Alterações sincronizam para todos os usuários deste grupo
+                <DialogTitle className="text-lg font-semibold">Editar grupo</DialogTitle>
+                <DialogDescription className="mt-0.5 text-xs sm:text-sm">
+                  Salvar aplica as mudanças a todos os usuários do grupo
                 </DialogDescription>
               </DialogHeader>
             </div>
 
             <Separator />
 
-            {/* Modal Body - Scrollable */}
-            <div className="flex-1 min-h-0 overflow-y-auto">
-              <div className="px-4 sm:px-6 py-4 space-y-5">
-                {/* Nome e Descrição */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-name" className="text-foreground text-sm font-medium">Nome do Grupo *</Label>
-                    <Input
-                      id="edit-name"
-                      value={formData.name}
-                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                      placeholder="Ex: Suporte, Gerente, Trade"
-                      className="bg-background border-border"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-description" className="text-foreground text-sm font-medium">Descrição</Label>
-                    <Input
-                      id="edit-description"
-                      value={formData.description}
-                      onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                      placeholder="Propósito deste grupo"
-                      className="bg-background border-border"
-                    />
-                  </div>
-                </div>
-
-                {/* Permissões */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-foreground text-sm font-medium">Permissões de Módulos</Label>
-                    <Badge variant="secondary" className="text-xs">
-                      {countActiveActions(formData.permissions)} aç{countActiveActions(formData.permissions) !== 1 ? 'ões' : 'ão'} ativa{countActiveActions(formData.permissions) !== 1 ? 's' : ''}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Clique no checkbox para ativar/desativar todas as ações. Expanda para configurar individualmente.
-                  </p>
-                  <div className="space-y-2 border border-border rounded-lg p-3 sm:p-4 bg-muted/20">
-                    {renderFormPermissions('edit')}
-                  </div>
-                </div>
-
-                {/* Grupo padrão */}
-                <div className="flex items-start gap-3 p-3 rounded-lg bg-muted/30 border border-border/50">
-                  <Checkbox
-                    id="edit-isDefault"
-                    checked={formData.isDefault}
-                    onCheckedChange={(checked) => setFormData({ ...formData, isDefault: checked as boolean })}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <label
-                      htmlFor="edit-isDefault"
-                      className="text-sm font-medium leading-none cursor-pointer"
-                    >
-                      Grupo padrão
-                    </label>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Atribuído automaticamente a novos usuários
-                    </p>
-                  </div>
-                </div>
-              </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              {renderFormBody('edit')}
             </div>
 
             <Separator />
 
-            {/* Modal Footer */}
-            <div className="flex-shrink-0 px-4 sm:px-6 py-4">
-              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setIsEditDialogOpen(false)}
-                  className="bg-transparent border-border text-foreground hover:bg-accent"
-                >
-                  Cancelar
-                </Button>
-                <Button
-                  onClick={handleEdit}
-                  disabled={updateMutation.isPending}
-                  className="bg-primary text-primary-foreground font-semibold hover:opacity-90"
-                >
-                  {updateMutation.isPending ? 'Salvando...' : 'Salvar Alterações'}
-                </Button>
-              </div>
+            <div className="flex shrink-0 flex-col-reverse gap-2 px-4 py-4 sm:flex-row sm:justify-end sm:px-6">
+              <Button variant="outline" onClick={() => setIsEditDialogOpen(false)}>
+                Cancelar
+              </Button>
+              <Button onClick={handleEdit} disabled={updateMutation.isPending}>
+                {updateMutation.isPending ? 'Salvando…' : 'Salvar alterações'}
+              </Button>
             </div>
           </DialogContent>
         </Dialog>
 
-        {/* Users Modal */}
+        {/* Quem está no grupo */}
         <Dialog open={isUsersModalOpen} onOpenChange={setIsUsersModalOpen}>
-          <DialogContent className="bg-card border-border text-foreground w-full max-w-[calc(100%-2rem)] sm:max-w-lg p-0 gap-0 max-h-[90vh] sm:max-h-[80vh] flex flex-col">
-            {/* Modal Header */}
-            <div className="flex-shrink-0 px-4 sm:px-6 pt-5 pb-4">
+          <DialogContent padded={false} className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden sm:max-w-lg">
+            <div className="shrink-0 px-4 pb-4 pr-10 pt-5 sm:px-6 sm:pr-12">
               <DialogHeader>
                 <DialogTitle className="text-lg font-semibold">
-                  Usuários — {groups.find((g: any) => g.id === selectedGroupId)?.name}
+                  Quem está em {groups.find((g: any) => g.id === selectedGroupId)?.name}
                 </DialogTitle>
-                <DialogDescription className="text-xs sm:text-sm mt-0.5">
-                  {filteredUsers.length} usuário{filteredUsers.length !== 1 ? 's' : ''} vinculado{filteredUsers.length !== 1 ? 's' : ''}
+                <DialogDescription className="mt-0.5 text-xs sm:text-sm">
+                  {contar(filteredUsers.length, "usuário", "usuários")}{" "}
+                  {plural(filteredUsers.length, "vinculado", "vinculados")}
                 </DialogDescription>
               </DialogHeader>
             </div>
 
             <Separator />
 
-            {/* Search */}
-            <div className="flex-shrink-0 px-4 sm:px-6 py-3">
+            <div className="shrink-0 px-4 py-3 sm:px-6">
               <div className="relative">
                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  placeholder="Buscar por nome ou email..."
+                  placeholder="Buscar por nome ou e-mail…"
                   value={usersSearchQuery}
                   onChange={(e) => setUsersSearchQuery(e.target.value)}
-                  className="pl-9 bg-background border-border"
+                  className="h-10 pl-9"
                 />
               </div>
             </div>
 
-            {/* User List - Scrollable */}
-            <ScrollArea className="flex-1 min-h-0">
-              <div className="px-4 sm:px-6 pb-4 space-y-2">
-                {filteredUsers.length > 0 ? (
-                  filteredUsers.map((user: any) => (
-                    <div
-                      key={user.id}
-                      className="p-3 bg-muted/30 rounded-lg border border-border/50 hover:bg-muted/50 transition-colors"
-                    >
-                      <p className="font-medium text-sm text-foreground">{user.name}</p>
-                      <p className="text-xs text-muted-foreground">{user.email}</p>
-                      {user.department && (
-                        <p className="text-xs text-muted-foreground mt-1">Departamento: {user.department}</p>
+            <Separator />
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6">
+              {filteredUsers.length > 0 ? (
+                <div className="space-y-1">
+                  {filteredUsers.map((user: any) => (
+                    <div key={user.id} className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-accent/40">
+                      <UserAvatar
+                        name={user.name}
+                        avatarUrl={user.avatarUrl}
+                        className="h-8 w-8 shrink-0"
+                        fallbackClassName={user.enabled === false ? 'bg-none bg-muted-foreground/50 text-xs' : 'text-xs'}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                      </div>
+                      {user.enabled === false && (
+                        <span className="shrink-0 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] text-red-500">
+                          Desabilitado
+                        </span>
                       )}
                     </div>
-                  ))
-                ) : (
-                  <div className="text-center py-10">
-                    <Users size={32} className="mx-auto text-muted-foreground/50 mb-3" />
-                    <p className="text-sm text-muted-foreground">
-                      {usersSearchQuery
-                        ? 'Nenhum usuário encontrado com esses critérios'
-                        : 'Nenhum usuário vinculado a este grupo'}
-                    </p>
-                  </div>
-                )}
-              </div>
-            </ScrollArea>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-10 text-center">
+                  <Users size={30} className="mx-auto mb-3 text-muted-foreground/50" />
+                  <p className="text-sm text-muted-foreground">
+                    {usersSearchQuery
+                      ? 'Nenhum usuário encontrado.'
+                      : 'Nenhum usuário neste grupo.'}
+                  </p>
+                </div>
+              )}
+            </div>
 
             <Separator />
 
-            {/* Modal Footer */}
-            <div className="flex-shrink-0 px-4 sm:px-6 py-4">
-              <div className="flex justify-end">
-                <Button
-                  variant="outline"
-                  onClick={() => setIsUsersModalOpen(false)}
-                  className="bg-transparent border-border text-foreground hover:bg-accent"
-                >
-                  Fechar
-                </Button>
-              </div>
+            <div className="flex shrink-0 justify-end px-4 py-4 sm:px-6">
+              <Button variant="outline" onClick={() => setIsUsersModalOpen(false)}>
+                Fechar
+              </Button>
             </div>
           </DialogContent>
         </Dialog>
+
+        <RegrasDeAcesso open={regrasAbertas} onOpenChange={setRegrasAbertas} />
+
+        {confirmacao.dialogo}
       </div>
     </div>
   );

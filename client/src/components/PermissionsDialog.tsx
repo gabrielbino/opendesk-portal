@@ -1,78 +1,54 @@
-import { useState, useEffect } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogCorpo,
+  DialogDescription,
+  DialogHeader,
+  DialogRodape,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
 import { trpc } from '@/lib/trpc';
 import { toast } from 'sonner';
-import { ACTIONS, PERMISSION_TREE, collectLeafModules, type PermissionNode, type UserPermissions, type ModulePermissions } from '@shared/permissions';
-import { Eye, Plus, Edit, Trash2 } from 'lucide-react';
+import UserAvatar from '@/components/UserAvatar';
+import EditorDeAcessos from '@/components/permissoes/EditorDeAcessos';
+import { Lock, Shield } from 'lucide-react';
+import { contar, plural } from '@/lib/plural';
+import {
+  contarAcoes,
+  contarModulos,
+  normalizarAcessos,
+  type AcessosPorModulo,
+} from '@shared/gruposPermissao';
+import { permissoesEfetivas, subtrairPermissoes } from '@shared/permissoesEfetivas';
+import { parsePermissions } from '@shared/permissions';
+
+/**
+ * Acessos de UM usuário.
+ *
+ * A árvore de checkbox é a mesma do formulário de grupo (`EditorDeAcessos`) — eram duas
+ * implementações paralelas que tinham divergido, e quem administra o portal passa pelas duas.
+ *
+ * Atenção: **o que se edita aqui é o EXTRA sobre o grupo.** Desde set/2026 a permissão efetiva é
+ * `grupo união individual`, resolvida a cada requisição: o grupo é referência viva, e editá-lo vale
+ * na hora para todo mundo que está nele. Por isso o que vem do grupo aparece marcado e **travado**,
+ * com cadeado — desmarcar ali seria um gesto sem efeito, porque a união devolveria. Para tirar
+ * acesso que vem do grupo, edita-se o grupo ou move-se a pessoa.
+ *
+ * Nota: antes disto, atribuir um grupo COPIAVA as permissões para a linha do usuário, e reeditar o
+ * grupo reescrevia tudo por cima — o acesso concedido a dedo aqui era apagado sem aviso.
+ */
 
 interface PermissionsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   userId: number;
   userName: string;
-  currentPermissions: any;
-  userGroupId?: number | null;
-  userGroupPermissions?: any;
-}
-
-// A estrutura (grupos + rótulos) vem de PERMISSION_TREE em @shared/permissions —
-// fonte única, usada também para a visibilidade dos hubs na navegação.
-
-const ACTION_LABELS: Record<string, { label: string; icon: any }> = {
-  [ACTIONS.READ]: { label: 'Visualizar', icon: Eye },
-  [ACTIONS.CREATE]: { label: 'Criar', icon: Plus },
-  [ACTIONS.UPDATE]: { label: 'Editar', icon: Edit },
-  [ACTIONS.DELETE]: { label: 'Excluir', icon: Trash2 },
-};
-
-function parsePermissions(permissions: any): UserPermissions {
-  if (!permissions) return {};
-  
-  // If it's a JSON string, parse it
-  if (typeof permissions === 'string') {
-    try {
-      permissions = JSON.parse(permissions);
-    } catch {
-      return {};
-    }
-  }
-  
-  // If it's an array (legacy format), convert to new format with full access
-  if (Array.isArray(permissions)) {
-    const result: any = {};
-    for (const module of permissions) {
-      result[module] = {
-        create: true,
-        read: true,
-        update: true,
-        delete: true,
-      };
-    }
-    return result as UserPermissions;
-  }
-  
-  // If it's an object with boolean values (semi-legacy), convert to granular
-  if (typeof permissions === 'object') {
-    const result: any = {};
-    for (const [module, value] of Object.entries(permissions)) {
-      if (typeof value === 'boolean') {
-        result[module] = {
-          create: value,
-          read: value,
-          update: value,
-          delete: value,
-        };
-      } else if (typeof value === 'object' && value !== null) {
-        result[module] = value as ModulePermissions;
-      }
-    }
-    return result as UserPermissions;
-  }
-  
-  return {};
+  currentPermissions: unknown;
+  userAvatarUrl?: string | null;
+  /** Grupo do usuário: o piso do que ele pode, e o que não se edita nesta tela. */
+  grupo?: { id: number; name: string; permissions: unknown } | null;
 }
 
 export function PermissionsDialog({
@@ -81,190 +57,130 @@ export function PermissionsDialog({
   userId,
   userName,
   currentPermissions,
+  userAvatarUrl,
+  grupo,
 }: PermissionsDialogProps) {
-  const [permissions, setPermissions] = useState<UserPermissions>(() => 
-    parsePermissions(currentPermissions)
+  /* O estado é a permissão EFETIVA — é o que responde "o que esta pessoa pode". O que vai para o
+     banco é só o excedente, e a subtração acontece no servidor. */
+  const [acessos, setAcessos] = useState<AcessosPorModulo>(() =>
+    normalizarAcessos(permissoesEfetivas(currentPermissions, grupo?.permissions)),
   );
   const utils = trpc.useUtils();
 
-  // Update permissions when dialog opens with new data
   useEffect(() => {
     if (open) {
-      setPermissions(parsePermissions(currentPermissions));
+      setAcessos(normalizarAcessos(permissoesEfetivas(currentPermissions, grupo?.permissions)));
     }
-  }, [open, currentPermissions]);
+  }, [open, currentPermissions, grupo?.permissions]);
+
+  const doGrupo = useMemo(
+    () => (grupo ? normalizarAcessos(grupo.permissions) : undefined),
+    [grupo],
+  );
+
+  const modulos = contarModulos(acessos);
+  const acoes = contarAcoes(acessos);
+  /* Quanto do que está em tela é extra — o que de fato será gravado nesta pessoa. */
+  const extras = useMemo(
+    () => contarAcoes(subtrairPermissoes(parsePermissions(acessos), parsePermissions(grupo?.permissions))),
+    [acessos, grupo?.permissions],
+  );
 
   const updatePermissionsMutation = trpc.users.updatePermissions.useMutation({
     onSuccess: () => {
-      toast.success('Permissões atualizadas com sucesso!');
+      toast.success('Acessos atualizados');
       utils.userManagement.listAll.invalidate();
       utils.auth.me.invalidate();
       onOpenChange(false);
     },
-    onError: (error) => {
-      toast.error(error.message);
-    },
+    onError: (error) => toast.error(error.message),
   });
-
-  const handleToggleAction = (module: string, action: string) => {
-    setPermissions(prev => {
-      const modulePerms = (prev as any)[module] || { create: false, read: false, update: false, delete: false };
-      return {
-        ...prev,
-        [module]: {
-          ...modulePerms,
-          [action]: !modulePerms[action],
-        },
-      };
-    });
-  };
-
-  const handleToggleModule = (module: string) => {
-    const modulePerms = (permissions as any)[module];
-    const hasAnyPermission = modulePerms && (modulePerms.create || modulePerms.read || modulePerms.update || modulePerms.delete);
-    
-    // If any permission is enabled, disable all; otherwise enable all
-    setPermissions(prev => ({
-      ...prev,
-      [module]: {
-        create: !hasAnyPermission,
-        read: !hasAnyPermission,
-        update: !hasAnyPermission,
-        delete: !hasAnyPermission,
-      },
-    }));
-  };
-
-  const handleSave = () => {
-    // Send granular CRUD permissions object
-    updatePermissionsMutation.mutate({
-      userId,
-      permissions,
-    });
-  };
-
-  const leafHasPerm = (module: string) => {
-    const p = (permissions as any)[module];
-    return !!(p && (p.create || p.read || p.update || p.delete));
-  };
-
-  // Estado de um grupo a partir das folhas (submódulos-gate).
-  const groupState = (node: PermissionNode): "all" | "some" | "none" => {
-    const leaves = collectLeafModules(node);
-    const on = leaves.filter(leafHasPerm).length;
-    if (on === 0) return "none";
-    return on === leaves.length ? "all" : "some";
-  };
-
-  // Marca/desmarca TODAS as folhas de um grupo (full CRUD ao marcar).
-  const toggleGroup = (node: PermissionNode) => {
-    const leaves = collectLeafModules(node);
-    const turnOff = groupState(node) === "all";
-    setPermissions((prev) => {
-      const next: any = { ...prev };
-      for (const m of leaves) {
-        next[m] = turnOff
-          ? { create: false, read: false, update: false, delete: false }
-          : { create: true, read: true, update: true, delete: true };
-      }
-      return next;
-    });
-  };
-
-  const renderLeaf = (module: string, label: string) => {
-    const modulePerms = (permissions as any)[module] || { create: false, read: false, update: false, delete: false };
-    const hasAnyPermission = modulePerms.create || modulePerms.read || modulePerms.update || modulePerms.delete;
-    return (
-      <div key={module} className="bg-card rounded-lg p-4 space-y-3">
-        <div className="flex items-center space-x-3">
-          <Checkbox
-            id={`module-${module}`}
-            checked={hasAnyPermission}
-            onCheckedChange={() => handleToggleModule(module)}
-            className="border-blue-300"
-          />
-          <Label htmlFor={`module-${module}`} className="text-foreground font-semibold cursor-pointer text-base">
-            {label}
-          </Label>
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pl-8">
-          {Object.entries(ACTION_LABELS).map(([action, { label: actionLabel, icon: Icon }]) => (
-            <div key={action} className="flex items-center space-x-2 p-2 bg-card rounded hover:bg-muted/50 transition-colors">
-              <Checkbox
-                id={`${module}-${action}`}
-                checked={modulePerms[action as keyof ModulePermissions] || false}
-                onCheckedChange={() => handleToggleAction(module, action)}
-                className="border-blue-300"
-              />
-              <Label htmlFor={`${module}-${action}`} className="text-foreground cursor-pointer flex items-center gap-1.5 text-sm">
-                <Icon className="w-3.5 h-3.5" />
-                {actionLabel}
-              </Label>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  };
-
-  const renderNode = (node: PermissionNode, depth: number) => {
-    if (node.module) return renderLeaf(node.module, node.label);
-    const state = groupState(node);
-    return (
-      <div key={`grupo-${node.label}`} className="rounded-lg border border-border p-3 space-y-3">
-        <div className="flex items-center space-x-3">
-          <Checkbox
-            checked={state === "all" ? true : state === "some" ? "indeterminate" : false}
-            onCheckedChange={() => toggleGroup(node)}
-            className="border-blue-300"
-          />
-          <Label className="text-foreground font-bold cursor-pointer text-lg" onClick={() => toggleGroup(node)}>
-            {node.label}
-          </Label>
-          <span className="text-[11px] text-muted-foreground">(marca/desmarca todos os submódulos)</span>
-        </div>
-        <div className="pl-4 space-y-3 border-l border-border">
-          {node.children!.map((child) => renderNode(child, depth + 1))}
-        </div>
-      </div>
-    );
-  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground max-w-3xl max-h-[80vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="text-2xl font-bold">
-            Gerenciar Permissões - {userName}
-          </DialogTitle>
-        </DialogHeader>
+      <DialogContent
+        padded={false}
+        className="flex flex-col gap-0 overflow-hidden sm:max-w-2xl"
+      >
+        {/* As faixas fixas (cabeçalho, aviso, rodapé) levam `shrink-0`: o `index.css` tem
+            `.flex { min-height: 0 }` global, então qualquer faixa `flex` ENCOLHE abaixo do próprio
+            texto quando a lista é longa — o aviso do cadeado vazava por cima da busca. */}
+        <div className="shrink-0 border-b border-border px-4 pb-4 pr-10 pt-5 sm:px-6 sm:pr-12">
+          <DialogHeader className="text-left">
+            <DialogTitle className="text-lg">Acessos de {userName.split(' ')[0]}</DialogTitle>
+            <DialogDescription className="mt-0.5 text-xs sm:text-sm">
+              O que esta pessoa pode fazer em cada módulo do portal.
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="space-y-4 py-4">
-          <p className="text-sm text-muted-foreground">
-            Selecione as ações específicas que este usuário pode realizar em cada módulo:
-          </p>
-
-          <div className="space-y-4">
-            {PERMISSION_TREE.map((node) => renderNode(node, 0))}
+          <div className="mt-3 flex items-center gap-3">
+            <UserAvatar
+              name={userName}
+              avatarUrl={userAvatarUrl}
+              className="h-10 w-10 shrink-0"
+              fallbackClassName="text-sm"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-foreground">{userName}</p>
+              <p className="truncate text-xs text-muted-foreground">
+                {grupo ? `Grupo ${grupo.name}` : 'Sem grupo — tudo aqui é acesso individual'}
+              </p>
+            </div>
           </div>
+        </div>
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-border">
-            <Button
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              className="bg-transparent border-border text-foreground hover:bg-accent"
-            >
+        {/*
+          Explica o cadeado ANTES de a pessoa esbarrar nele. Sem esta linha, um checkbox marcado e
+          desabilitado parece defeito da tela, não regra do sistema.
+        */}
+        {grupo && (
+          <div className="flex shrink-0 items-start gap-2 border-b border-border bg-muted/40 px-4 py-2.5 text-xs leading-relaxed text-muted-foreground sm:px-6">
+            <Lock size={13} className="mt-0.5 shrink-0" />
+            <p>
+              O que vem do grupo <strong className="font-semibold text-foreground">{grupo.name}</strong>{' '}
+              está travado e vale para todos que estão nele — mudanças ali são feitas no grupo. Aqui
+              você concede o que esta pessoa tem <strong className="font-semibold text-foreground">além</strong> do grupo.
+            </p>
+          </div>
+        )}
+
+        <DialogCorpo className="py-3">
+          <EditorDeAcessos
+            valor={acessos}
+            aoMudar={setAcessos}
+            prefixoId="usuario"
+            base={doGrupo}
+            rotuloDaBase={grupo?.name}
+          />
+        </DialogCorpo>
+
+        <DialogRodape className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Shield size={13} className="shrink-0" />
+            {modulos === 0 ? (
+              <span>Nenhum módulo — o portal abre vazio.</span>
+            ) : (
+              <span>
+                {contar(modulos, 'módulo', 'módulos')} ·{' '}
+                {contar(acoes, 'ação', 'ações')} {plural(acoes, 'liberada', 'liberadas')}
+                {grupo && (extras > 0
+                  ? ` · ${contar(extras, 'extra', 'extras')} além do grupo`
+                  : ' · nada além do grupo')}
+              </span>
+            )}
+          </p>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
             <Button
-              onClick={handleSave}
+              onClick={() => updatePermissionsMutation.mutate({ userId, permissions: acessos })}
               disabled={updatePermissionsMutation.isPending}
-              className="bg-primary text-primary-foreground font-semibold hover:opacity-90"
             >
-              {updatePermissionsMutation.isPending ? 'Salvando...' : 'Salvar Permissões'}
+              {updatePermissionsMutation.isPending ? 'Salvando…' : 'Salvar acessos'}
             </Button>
           </div>
-        </div>
+        </DialogRodape>
       </DialogContent>
     </Dialog>
   );

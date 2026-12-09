@@ -1,10 +1,12 @@
 import { ACTIONS, MODULES } from "@shared/permissions";
 import { z } from "zod";
+import { estaAtivoAgora } from "@shared/agenda";
 import { protectedProcedure, router } from "../_core/trpc";
 import { requirePermission } from "../permissionMiddleware";
-import { indicadoresAlertaCfvConfig, monarqDestino, monarqWaOutbox } from "../../drizzle/schema";
-import { getApprovedUsers, getDb } from "../db";
-import { and, eq, inArray } from "drizzle-orm";
+import { indicadoresAlertaCfvConfig } from "../../drizzle/schema";
+import { enfileirarWhatsApp } from "../contatosStore";
+import { getUsuariosAtivos, getDb } from "../db";
+import { eq } from "drizzle-orm";
 import {
   fetchPedidosPorLayout,
   fetchPedidosCortadosPorLayout,
@@ -12,7 +14,27 @@ import {
   type PedidoPorLayoutRow,
   type QtdPedidoDiaRow,
 } from "../erpQueries";
-import { getHistoricoLayout } from "../indicadoresHistorico";
+import { getCurvaDoDia, getHistoricoLayout } from "../indicadoresHistorico";
+/* Namespace: os nomes `listarAvisos`/`salvarAviso`/`excluirAviso` já vêm dos Layouts Integração. */
+import * as avisoRecebimento from "../avisoRecebimentoPedidos";
+import { carregarLayoutsIntegracao } from "../layoutsIntegracaoFontes";
+import {
+  definirAtivo as definirLayoutsAvisoAtivo,
+  excluirAviso,
+  listarAvisos,
+  salvarAviso,
+  testarWhatsApp as testarWhatsAppAviso,
+} from "../layoutsIntegracaoAviso";
+import { NOME_AVISO_MAX, problemaNoAviso } from "@shared/layoutsIntegracaoAviso";
+import { problemaNoRecebimento } from "@shared/layoutsRecebimento";
+import {
+  excluirRecebimento,
+  listarRecebimentos,
+  origensSugeridas,
+  recebimentosDosLayouts,
+  salvarRecebimento,
+  testarAvisoRecebido,
+} from "../layoutsRecebimento";
 
 /**
  * Indicadores (renomeado de "Diretoria") — painéis informativos de leitura rápida ("bate o olho").
@@ -166,6 +188,26 @@ export async function carregarPedidosLayout(): Promise<PedidosPorLayoutResult> {
   return data;
 }
 
+/**
+ * Configuração de um aviso de Layouts Integração (com `id` ao editar). A validação de negócio é a
+ * MESMA da tela (`problemaNoAviso`): uma chamada direta à API não grava o que o formulário recusaria.
+ */
+const avisoLayoutSchema = z
+  .object({
+    id: z.number().int().positive().optional(),
+    nome: z.string().max(NOME_AVISO_MAX),
+    layoutChaves: z.array(z.string().max(400)).max(500),
+    limiteMin: z.number().int(),
+    recorrente: z.boolean(),
+    repetirMin: z.number().int(),
+    destinoIds: z.array(z.number().int().positive()).max(200),
+    dias: z.array(z.number().int().min(0).max(6)).max(7),
+  })
+  .superRefine((v, ctx) => {
+    const problema = problemaNoAviso(v);
+    if (problema) ctx.addIssue({ code: "custom", message: problema });
+  });
+
 export const indicadoresRouter = router({
   /** Pedidos do dia por layout (aceitos + cortados), agregados por SC / RS / Unificado. */
   getPedidosPorLayout: protectedProcedure
@@ -180,6 +222,14 @@ export const indicadoresRouter = router({
   getHistoricoLayout: protectedProcedure
     .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.READ))
     .query(() => getHistoricoLayout(new Date(), 14)),
+
+  /**
+   * Curva de HOJE por horário (Modo TV de Pedidos por Layout): acumulado do dia em cada foto de 30 min,
+   * por estado e unificado. Lê do banco (as fotos do snapshot), não da API.
+   */
+  getCurvaDoDia: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.READ))
+    .query(() => getCurvaDoDia(new Date())),
 
   /* ─── Alerta CFV — configuração + status ─── */
 
@@ -221,6 +271,74 @@ export const indicadoresRouter = router({
       return { ok: true };
     }),
 
+  /* ─── Avisos de RECEBIMENTO de pedidos por layout (server/avisoRecebimentoPedidos.ts) ─── */
+  listAvisosRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.READ))
+    .query(() => avisoRecebimento.listarAvisos()),
+
+  /** Layouts escolhíveis: os de hoje + os dos últimos 14 dias do histórico + os já cadastrados. */
+  opcoesLayoutAvisoRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.READ))
+    .query(() => avisoRecebimento.opcoesDeLayout()),
+
+  salvarAvisoRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.CREATE))
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.UPDATE))
+    .input(
+      z.object({
+        id: z.number().int().positive().optional(),
+        nome: z.string().min(1).max(120),
+        ativo: z.boolean(),
+        silencioMin: z.number().int().min(1).max(240),
+        layouts: z.array(z.string().min(1).max(120)).min(1).max(200),
+        destinoIds: z.array(z.number().int().positive()).min(1).max(50),
+        dias: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+      }),
+    )
+    .mutation(async ({ input }) => ({ id: await avisoRecebimento.salvarAviso(input) })),
+
+  excluirAvisoRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.DELETE))
+    .input(z.object({ id: z.number().int().positive() }))
+    .mutation(({ input }) => avisoRecebimento.excluirAviso(input.id)),
+
+  /** Manda a imagem do aviso agora, com os números de hoje, para os destinatários marcados (antes de salvar). */
+  testarAvisoRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.CREATE))
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.UPDATE))
+    .input(
+      z.object({
+        layouts: z.array(z.string().min(1).max(120)).min(1).max(200),
+        destinoIds: z.array(z.number().int().positive()).min(1).max(50),
+      }),
+    )
+    .mutation(({ input }) => avisoRecebimento.testarAviso(input)),
+
+  /* ─── RESUMO DO DIA do painel (todos os layouts; independente dos avisos) ─── */
+  getResumoRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.READ))
+    .query(() => avisoRecebimento.lerResumoConfig()),
+
+  salvarResumoRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.CREATE))
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.UPDATE))
+    .input(
+      z.object({
+        ativo: z.boolean(),
+        hora: z.number().int().min(0).max(23),
+        dias: z.array(z.number().int().min(0).max(6)).max(7),
+        destinoIds: z.array(z.number().int().positive()).max(50),
+      }),
+    )
+    .mutation(({ input }) => avisoRecebimento.salvarResumoConfig(input)),
+
+  /** Manda o RESUMO DO DIA agora (todos os layouts com pedido hoje), antes de salvar. */
+  testarResumoRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.CREATE))
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.UPDATE))
+    .input(z.object({ destinoIds: z.array(z.number().int().positive()).min(1).max(50) }))
+    .mutation(({ input }) => avisoRecebimento.testarResumo(input)),
+
   /**
    * Status do alerta CFV para o usuário logado: retorna se há alerta ativo agora.
    * O frontend faz polling a cada 60s. Lógica: verifica se o layout CFV na região
@@ -236,24 +354,20 @@ export const indicadoresRouter = router({
     const userId = ctx.user.id;
     if (!cfg.destinatarioIds.includes(userId)) return { alerta: false };
 
-    // Verifica dia da semana e horário (fuso SP)
+    // Verifica dia da semana e horário (fuso SP) — a mesma regra da agenda do Monitor.
     const agora = new Date();
-    const sp = new Date(agora.toLocaleString("en-US", { timeZone: "America/Sao_Paulo" }));
-    const dow = sp.getDay();
-    if (!cfg.diasSemana.includes(dow)) return { alerta: false };
-    const hora = sp.getHours();
-    if (hora < cfg.horaInicio || hora >= cfg.horaFim) return { alerta: false };
+    if (!estaAtivoAgora(cfg, agora)) return { alerta: false };
 
     // Dados ao vivo do painel (reutiliza o cache de 30s de carregarPedidosLayout).
     const data = await carregarPedidosLayout();
     return avaliarAlertaCfv(cfg, data, agora);
   }),
 
-  /** Lista de usuários aprovados (para o dropdown de destinatários na config). */
+  /** Lista de usuários ATIVOS (para o dropdown de destinatários na config). */
   getUsuariosPortal: protectedProcedure
     .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.CREATE))
     .query(async () => {
-      const users = await getApprovedUsers();
+      const users = await getUsuariosAtivos();
       return users.map((u) => ({ id: u.id, name: u.name, email: u.email }));
     }),
 
@@ -265,25 +379,88 @@ export const indicadoresRouter = router({
   testarAlertaCfvWhatsapp: protectedProcedure
     .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.CREATE))
     .input(z.object({ destinoIds: z.array(z.number().int().positive()).min(1) }))
-    .mutation(async ({ input }) => {
-      const conn = (await getDb())!;
-      const destinos = await conn
-        .select({ tipo: monarqDestino.tipo, identificador: monarqDestino.identificador })
-        .from(monarqDestino)
-        .where(and(inArray(monarqDestino.id, input.destinoIds), eq(monarqDestino.ativo, true)));
-      if (destinos.length === 0) return { enviados: 0 };
-      await conn.insert(monarqWaOutbox).values(
-        destinos.map((d) => ({
-          waContaId: "monitor",
-          tipo: d.tipo,
-          identificador: d.identificador,
-          mensagem: "🔔 [TESTE] Alerta de pedidos — Pedidos por Layout. Se você recebeu, o canal está ok.",
-          categoria: "alerta",
-        })),
-      );
-      return { enviados: destinos.length };
-    }),
+    .mutation(async ({ input }) => ({
+      enviados: await enfileirarWhatsApp(
+        input.destinoIds,
+        "🔔 [TESTE] Alerta de pedidos — Pedidos por Layout. Se você recebeu, o canal está ok.",
+      ),
+    })),
+
+  /**
+   * Layouts de integração (consulta 1051) — pass-through ao vivo, como os Pedidos por Layout. A
+   * contagem regressiva roda no navegador a cada segundo; aqui só a foto, com cache curto para várias
+   * telas (mesa + telão) não marretarem a API. `forcar` é o botão Atualizar (com piso de 10s).
+   */
+  getLayoutsIntegracao: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.READ))
+    .input(z.object({ forcar: z.boolean().optional() }).optional())
+    .query(({ input }) => carregarLayoutsIntegracao(input?.forcar ?? false)),
+
+  /* ── Avisos por WhatsApp dos Layouts Integração: configurar é de quem EDITA o painel. ── */
+
+  layoutsAvisos: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .query(() => listarAvisos()),
+
+  salvarLayoutsAviso: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .input(avisoLayoutSchema)
+    .mutation(({ input, ctx }) => salvarAviso(input, ctx.user.id)),
+
+  definirLayoutsAvisoAtivo: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .input(z.object({ id: z.number().int().positive(), ativo: z.boolean() }))
+    .mutation(({ input }) => definirLayoutsAvisoAtivo(input.id, input.ativo)),
+
+  excluirLayoutsAviso: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .input(z.object({ id: z.number().int().positive() }))
+    .mutation(({ input }) => excluirAviso(input.id)),
+
+  /* ── Confirmação de recebimento pelo FTP: ver é de quem LÊ o painel; configurar, de quem EDITA. ── */
+
+  getLayoutsRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.READ))
+    .query(async () => recebimentosDosLayouts((await carregarLayoutsIntegracao()).layouts)),
+
+  layoutsRecebimentoConfig: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .query(async () => ({ configs: await listarRecebimentos(), sugestoes: await origensSugeridas() })),
+
+  salvarLayoutsRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .input(
+      z
+        .object({
+          layoutChave: z.string().min(1).max(400),
+          origens: z.array(z.object({ usuario: z.string().max(120), pasta: z.string().max(400) })).max(20),
+          avisarWhatsApp: z.boolean(),
+          destinoIds: z.array(z.number().int().positive()).max(200),
+          dias: z.array(z.number().int().min(0).max(6)).max(7),
+        })
+        .superRefine((v, ctx) => {
+          const problema = problemaNoRecebimento(v.origens, v);
+          if (problema) ctx.addIssue({ code: "custom", message: problema });
+        }),
+    )
+    .mutation(({ input, ctx }) => salvarRecebimento(input.layoutChave, input.origens, input, ctx.user.id)),
+
+  testarLayoutsRecebimentoAviso: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .input(z.object({ layoutChave: z.string().min(1).max(400), destinoIds: z.array(z.number().int().positive()).min(1).max(200) }))
+    .mutation(({ input }) => testarAvisoRecebido(input.layoutChave, input.destinoIds)),
+
+  excluirLayoutsRecebimento: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .input(z.object({ layoutChave: z.string().min(1).max(400) }))
+    .mutation(({ input }) => excluirRecebimento(input.layoutChave)),
+
+  testarLayoutsAviso: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_LAYOUTS_INTEGRACAO, ACTIONS.UPDATE))
+    .input(z.object({ nome: z.string().max(NOME_AVISO_MAX), destinoIds: z.array(z.number().int().positive()).min(1) }))
+    .mutation(({ input }) => testarWhatsAppAviso(input.nome, input.destinoIds)),
 });
+
 
 /** Avalia se o alerta CFV deve disparar com base nos dados ao vivo. */
 export function avaliarAlertaCfv(

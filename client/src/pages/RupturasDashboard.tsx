@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import {
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 
+import { contar } from "@/lib/plural";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -23,13 +24,23 @@ import { DataTablePagination } from "@/components/DataTablePagination";
 import MultiSelectFilter from "@/components/MultiSelectFilter";
 import PanelHeaderActions from "@/components/PanelHeaderActions";
 import PanelHeader from "@/components/PanelHeader";
-import SortableHeader from "@/components/SortableHeader";
+import ColunaCabecalho from "@/components/tabela/ColunaCabecalho";
+import EstadoDaGrade from "@/components/tabela/EstadoDaGrade";
+import { useLarguraColunas } from "@/hooks/useLarguraColunas";
+import {
+  aplicarFiltrosColuna,
+  contarColunasFiltradas,
+  type FiltroColunas,
+  type LarguraColunas,
+} from "@shared/tabelaColunas";
 import { DATA_TABLE_SHELL, DATA_TABLE_EL, DATA_TABLE_HEAD_ROW } from "@/components/dataTable";
 import RupturasRulesModal from "./RupturasRulesModal";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import { trpc } from "@/lib/trpc";
+import { baixarBase64 } from "@/lib/baixarArquivo";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { ACTIONS, MODULES, hasPermission } from "@shared/permissions";
 import { emojiRuptura, formatPct, corRiscoRuptura, corFaixa, faixaRuptura, FAIXAS_RUPTURA, type FaixaKey } from "@/lib/rupturas";
@@ -64,7 +75,7 @@ export default function RupturasDashboard() {
   const podeEditar = hasPermission(user, MODULES.RUPTURAS, ACTIONS.UPDATE);
 
   // ─── Estado ────────────────────────────────────────────────────────────────
-  const [activeRegion, setActiveRegion] = useState<RegionView>("UNIFICADO");
+  const [activeRegion, setActiveRegion] = useState<RegionView>("SC");
   const [busca, setBusca] = useState("");
   const [faixasSel, setFaixasSel] = useState<Set<FaixaKey>>(new Set());
   // Drill dos KPIs Zerados/Em Alerta: filtra os PRODUTOS por situação (null = ambos).
@@ -77,6 +88,8 @@ export default function RupturasDashboard() {
   const [selectedProdutos, setSelectedProdutos] = useState<Set<string>>(new Set());
   const [sortKey, setSortKey] = useState<SortKey>("pctRuptura");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  /** Filtro por coluna (o funil do cabeçalho) — ver `shared/tabelaColunas.ts`. */
+  const [filtrosColuna, setFiltrosColuna] = useState<FiltroColunas>({});
   const [page, setPage] = useState(1);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -146,10 +159,55 @@ export default function RupturasDashboard() {
     return c;
   }, [marcasBase]);
 
-  const marcasFiltradas = useMemo(() => {
+  const marcasPorFaixa = useMemo(() => {
     if (faixasSel.size === 0) return marcasBase;
     return marcasBase.filter((m) => faixasSel.has(faixaRuptura(m.pctRuptura)));
   }, [marcasBase, faixasSel]);
+
+  /**
+   * Larguras PADRÃO das colunas — as mesmas que estavam nas classes `min-w-*` do cabeçalho, agora
+   * como dado (é o que o arraste ajusta e o `localStorage` guarda).
+   */
+  const larguraPadrao = useMemo<LarguraColunas>(
+    () => ({
+      fornecedor: 220,
+      comprador: 150,
+      totalAtivos: 80,
+      qtdRuptura: 90,
+      qtdZerados: 80,
+      pctRuptura: 110,
+    }),
+    [],
+  );
+  /* Fornecedor identifica a linha (e abre os produtos): fica fixo. */
+  const col = useLarguraColunas("rupturas-marcas", larguraPadrao, { fixas: ["fornecedor"], rotulos: ROTULOS_MARCAS });
+  const exibidas = col.grade.ordenar(COLUNAS_MARCAS);
+
+  /** Texto EXIBIDO de cada coluna — é por ele que o filtro trabalha (quem vê "12,5%" marca "12,5%"). */
+  const textoDaColuna = useCallback((m: MarcaData, key: string): string => {
+    switch (key) {
+      case "fornecedor":
+        return m.fornecedor;
+      case "comprador":
+        return m.comprador ?? "";
+      case "totalAtivos":
+        return String(m.totalAtivos);
+      case "qtdRuptura":
+        return String(m.qtdRuptura);
+      case "qtdZerados":
+        return String(m.qtdZerados);
+      case "pctRuptura":
+        return formatPct(m.pctRuptura);
+      default:
+        return "";
+    }
+  }, []);
+
+  const marcasFiltradas = useMemo(
+    () => aplicarFiltrosColuna(marcasPorFaixa, filtrosColuna, textoDaColuna),
+    [marcasPorFaixa, filtrosColuna, textoDaColuna],
+  );
+  const colunasFiltradas = contarColunasFiltradas(filtrosColuna);
 
   const sortedMarcas = useMemo(() => {
     const arr = [...marcasFiltradas];
@@ -249,8 +307,27 @@ export default function RupturasDashboard() {
       setSortDir(SORT_NUMERICO.has(key) ? "desc" : "asc");
     }
   };
+  /**
+   * Cabeçalho padrão do projeto: ordenar + filtrar + redimensionar. As opções do funil saem do
+   * universo ANTES do filtro de coluna (`marcasPorFaixa`) — lista que encolhe a cada marcação
+   * deixaria o operador sem como voltar atrás.
+   */
   const renderSortableHeader = (label: string, key: SortKey, align: "left" | "right" = "left") => (
-    <SortableHeader label={label} active={sortKey === key} direction={sortDir} onSort={() => handleSort(key)} align={align} />
+    <ColunaCabecalho
+      coluna={key}
+      rotulo={label}
+      align={align}
+      arraste={col.arraste}
+      grade={col.grade}
+      ordem={{ ativa: sortKey === key, direcao: sortDir, onOrdenar: () => handleSort(key) }}
+      filtro={{
+        linhas: marcasPorFaixa,
+        valorDe: (m) => textoDaColuna(m, key),
+        valorDaColuna: textoDaColuna,
+        filtros: filtrosColuna,
+        onChange: setFiltrosColuna,
+      }}
+    />
   );
 
   const toggleFaixa = (f: FaixaKey) =>
@@ -290,18 +367,7 @@ export default function RupturasDashboard() {
     setIsExporting(true);
     try {
       const result = await exportMutation.mutateAsync({ region: activeRegion, produtos: alvo });
-      const bytes = atob(result.base64);
-      const arr = new Uint8Array(bytes.length);
-      for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-      const blob = new Blob([arr], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = result.filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      baixarBase64(result.base64, result.filename);
     } catch (err) {
       console.error("Export falhou", err);
     } finally {
@@ -327,7 +393,7 @@ export default function RupturasDashboard() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-4")}>
         {/* Header */}
         <PanelHeader
           onBack={() => setLocation("/negocios/estoque")}
@@ -509,7 +575,7 @@ export default function RupturasDashboard() {
               <MultiSelectFilter
                 icon={<Users className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
                 label="Comprador"
-                pluralize={(n) => `${n} comprador${n > 1 ? "es" : ""}`}
+                pluralize={(n) => contar(n, "comprador", "compradores")}
                 options={compradores}
                 selected={compradoresSel}
                 onToggle={toggleComprador}
@@ -521,7 +587,7 @@ export default function RupturasDashboard() {
               <MultiSelectFilter
                 icon={<PackageX className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
                 label="Fornecedor"
-                pluralize={(n) => `${n} fornecedor${n > 1 ? "es" : ""}`}
+                pluralize={(n) => contar(n, "fornecedor", "fornecedores")}
                 options={fornecedores}
                 selected={fornecedoresSel}
                 onToggle={toggleFornecedor}
@@ -563,6 +629,15 @@ export default function RupturasDashboard() {
               </div>
             ) : (
               <>
+                <EstadoDaGrade
+                  colunasFiltradas={colunasFiltradas}
+                  onLimparFiltros={() => setFiltrosColuna({})}
+                  larguraAjustada={col.ajustada}
+                  onRestaurarLarguras={col.restaurarTudo}
+                  grade={col.grade}
+                  filtros={filtrosColuna}
+                  className="mb-2 px-1"
+                />
                 <div className={cn(DATA_TABLE_SHELL, "max-h-[65vh]")}>
                   <table className={DATA_TABLE_EL}>
                     <thead>
@@ -577,24 +652,15 @@ export default function RupturasDashboard() {
                             title="Selecionar todos os produtos filtrados"
                           />
                         </th>
-                        <th className="sticky top-0 z-30 bg-slate-900 px-2 py-2 text-left min-w-[220px]">
-                          {renderSortableHeader("Fornecedor", "fornecedor")}
-                        </th>
-                        <th className="sticky top-0 z-30 bg-slate-900 px-2 py-2 text-left min-w-[150px]">
-                          {renderSortableHeader("Comprador", "comprador")}
-                        </th>
-                        <th className="sticky top-0 z-30 bg-slate-900 px-2 py-2 text-right min-w-[80px]">
-                          {renderSortableHeader("Ativos", "totalAtivos", "right")}
-                        </th>
-                        <th className="sticky top-0 z-30 bg-slate-900 px-2 py-2 text-right min-w-[90px]">
-                          {renderSortableHeader("Em Ruptura", "qtdRuptura", "right")}
-                        </th>
-                        <th className="sticky top-0 z-30 bg-slate-900 px-2 py-2 text-right min-w-[80px]">
-                          {renderSortableHeader("Zerados", "qtdZerados", "right")}
-                        </th>
-                        <th className="sticky top-0 z-30 bg-slate-900 px-2 py-2 text-right min-w-[110px]">
-                          {renderSortableHeader("% Ruptura", "pctRuptura", "right")}
-                        </th>
+                        {exibidas.map((c) => (
+                          <th
+                            key={c.key}
+                            {...col.propsDaColuna(c.key)}
+                            className={cn("sticky top-0 z-30 bg-slate-900 px-2 py-2", c.align === "right" ? "text-right" : "text-left")}
+                          >
+                            {renderSortableHeader(c.rotulo, c.key, c.align)}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
@@ -614,6 +680,8 @@ export default function RupturasDashboard() {
                             numCols={NUM_COLS}
                             onToggleExpand={() => toggleExpandir(marca.fornecedor)}
                             onToggleMarca={() => toggleMarca(marca)}
+                            propsDaColuna={col.propsDaColuna}
+                            colunas={exibidas}
                             isProdSelected={isProdSelected}
                             onToggleProduto={toggleProduto}
                           />
@@ -640,6 +708,69 @@ export default function RupturasDashboard() {
   );
 }
 
+
+/** As colunas da grade de marcas na ordem padrão (o operador pode mover, ocultar, destacar). */
+const COLUNAS_MARCAS: Array<{ key: SortKey; rotulo: string; align: "left" | "right" }> = [
+  { key: "fornecedor", rotulo: "Fornecedor", align: "left" },
+  { key: "comprador", rotulo: "Comprador", align: "left" },
+  { key: "totalAtivos", rotulo: "Ativos", align: "right" },
+  { key: "qtdRuptura", rotulo: "Em Ruptura", align: "right" },
+  { key: "qtdZerados", rotulo: "Zerados", align: "right" },
+  { key: "pctRuptura", rotulo: "% Ruptura", align: "right" },
+];
+const ROTULOS_MARCAS = Object.fromEntries(COLUNAS_MARCAS.map((c) => [c.key, c.rotulo]));
+
+/** Uma célula da linha da marca (classe, dica e conteúdo). */
+function celulaMarca(
+  key: SortKey,
+  marca: MarcaData,
+  cor: { text: string; bg: string; border: string },
+  aberto: boolean,
+  onToggleExpand: () => void,
+): { classe?: string; titulo?: string; conteudo: React.ReactNode } {
+  switch (key) {
+    case "fornecedor":
+      return {
+        classe: "overflow-hidden",
+        conteudo: (
+          <button type="button" onClick={onToggleExpand} className="flex w-full items-center gap-1.5 text-left" aria-expanded={aberto}>
+            <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform", aberto && "rotate-90")} />
+            <span className="block max-w-[200px] truncate font-medium text-slate-800" title={marca.fornecedor}>
+              {marca.fornecedor}
+            </span>
+          </button>
+        ),
+      };
+    case "comprador":
+      return {
+        classe: "truncate text-slate-600",
+        titulo: marca.comprador ?? "Não atribuído",
+        conteudo: marca.comprador ?? <span className="text-slate-400">—</span>,
+      };
+    case "totalAtivos":
+      return { classe: "text-right tabular-nums text-slate-600", conteudo: marca.totalAtivos };
+    case "qtdRuptura":
+      return { classe: "text-right tabular-nums font-medium text-slate-800", conteudo: marca.qtdRuptura };
+    case "qtdZerados":
+      return {
+        classe: cn("text-right tabular-nums font-medium", marca.qtdZerados > 0 ? "text-red-600" : "text-slate-400"),
+        conteudo: marca.qtdZerados,
+      };
+    case "pctRuptura":
+      return {
+        classe: "text-right",
+        conteudo: (
+          <span className={cn("inline-flex items-center justify-end gap-1.5 rounded-lg px-2 py-0.5", cor.bg)} title="% de ruptura da marca">
+            <span className="text-sm leading-none">{emojiRuptura(marca.pctRuptura)}</span>
+            <span className={cn("font-bold tabular-nums", cor.text)}>{formatPct(marca.pctRuptura)}</span>
+          </span>
+        ),
+      };
+    default:
+      return { conteudo: null };
+  }
+}
+
 // ─── Linha da marca + expansão inline dos produtos ─────────────────────────────
 function FragmentRow({
   marca,
@@ -651,6 +782,8 @@ function FragmentRow({
   numCols,
   onToggleExpand,
   onToggleMarca,
+  propsDaColuna,
+  colunas,
   isProdSelected,
   onToggleProduto,
 }: {
@@ -663,6 +796,10 @@ function FragmentRow({
   numCols: number;
   onToggleExpand: () => void;
   onToggleMarca: () => void;
+  /** Largura + `data-coluna` de cada célula, vindos do `useLarguraColunas` do painel. */
+  propsDaColuna: (coluna: string) => { style: React.CSSProperties } & Record<string, unknown>;
+  /** Colunas na ordem do operador, sem as ocultas. */
+  colunas: Array<{ key: SortKey }>;
   isProdSelected: (i: ItemData) => boolean;
   onToggleProduto: (i: ItemData) => void;
 }) {
@@ -681,28 +818,14 @@ function FragmentRow({
             title="Selecionar todos os produtos desta marca"
           />
         </td>
-        <td className="px-2 py-1.5">
-          <button type="button" onClick={onToggleExpand} className="flex w-full items-center gap-1.5 text-left" aria-expanded={aberto}>
-            <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform", aberto && "rotate-90")} />
-            <span className="block max-w-[200px] truncate font-medium text-slate-800" title={marca.fornecedor}>
-              {marca.fornecedor}
-            </span>
-          </button>
-        </td>
-        <td className="px-2 py-1.5 max-w-[150px] truncate text-slate-600" title={marca.comprador ?? "Não atribuído"}>
-          {marca.comprador ?? <span className="text-slate-400">—</span>}
-        </td>
-        <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{marca.totalAtivos}</td>
-        <td className="px-2 py-1.5 text-right tabular-nums font-medium text-slate-800">{marca.qtdRuptura}</td>
-        <td className={cn("px-2 py-1.5 text-right tabular-nums font-medium", marca.qtdZerados > 0 ? "text-red-600" : "text-slate-400")}>
-          {marca.qtdZerados}
-        </td>
-        <td className="px-2 py-1.5 text-right">
-          <span className={cn("inline-flex items-center justify-end gap-1.5 rounded-lg px-2 py-0.5", cor.bg)} title="% de ruptura da marca">
-            <span className="text-sm leading-none">{emojiRuptura(marca.pctRuptura)}</span>
-            <span className={cn("font-bold tabular-nums", cor.text)}>{formatPct(marca.pctRuptura)}</span>
-          </span>
-        </td>
+        {colunas.map((c) => {
+          const { classe, titulo, conteudo } = celulaMarca(c.key, marca, cor, aberto, onToggleExpand);
+          return (
+            <td key={c.key} {...propsDaColuna(c.key)} className={cn("px-2 py-1.5", classe)} title={titulo}>
+              {conteudo}
+            </td>
+          );
+        })}
       </tr>
       {aberto && (
         <tr>

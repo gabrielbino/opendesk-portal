@@ -21,6 +21,12 @@ function PanelBody({ equipment, onEdit, onDelete, onClose }: Omit<EquipmentPanel
   const Icon = equipmentIcons[equipment.tipo];
   const color = equipmentColors[equipment.tipo];
   const { geral, perifericos } = equipment;
+  /* Equipamento salvo antes da ficha técnica não tem o bloco — daí o `?.` em tudo abaixo. */
+  const ficha = equipment.ficha;
+  const temFicha =
+    !!ficha &&
+    (ficha.processador || ficha.memoriaGB != null || ficha.disco || ficha.fabricante ||
+      ficha.modelo || ficha.serial || ficha.ipv4);
 
   return (
     <div className="flex max-h-[80vh] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl sm:max-h-none">
@@ -77,6 +83,38 @@ function PanelBody({ equipment, onEdit, onDelete, onClose }: Omit<EquipmentPanel
           <InfoField label="Responsável" value={geral.responsavel} mono={false} />
           <InfoField label="Departamento" value={geral.departamento} mono={false} />
         </div>
+
+        {/* Ficha técnica: só aparece quando há o que mostrar — seção com seis "—" é ruído. */}
+        {temFicha && ficha && (
+          <>
+            <div className="my-4 border-t border-border" />
+            <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Ficha técnica
+            </span>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-3.5">
+              {ficha.processador && (
+                <div className="col-span-2">
+                  <InfoField label="Processador" value={ficha.processador} mono={false} />
+                </div>
+              )}
+              {ficha.memoriaGB != null && (
+                <InfoField label="Memória" value={`${ficha.memoriaGB} GB`} mono={false} />
+              )}
+              {ficha.disco && <InfoField label="Armazenamento" value={ficha.disco} mono={false} />}
+              {ficha.fabricante && (
+                <InfoField label="Fabricante" value={ficha.fabricante} mono={false} />
+              )}
+              {ficha.modelo && <InfoField label="Modelo" value={ficha.modelo} mono={false} />}
+              {ficha.serial && <InfoField label="Nº de série" value={ficha.serial} />}
+              {ficha.ipv4 && <InfoField label="Endereço IP" value={ficha.ipv4} />}
+            </div>
+            {ficha.coletadoEm != null && (
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Coletado em {new Date(ficha.coletadoEm).toLocaleDateString("pt-BR")}
+              </p>
+            )}
+          </>
+        )}
 
         <div className="my-4 border-t border-border" />
 

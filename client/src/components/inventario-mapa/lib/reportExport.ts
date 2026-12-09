@@ -13,9 +13,12 @@ import {
   WidthType,
   BorderStyle,
 } from "docx";
+import { contar } from "@/lib/plural";
+import { carregarLogoPdf } from "@/lib/logoPdf";
+import { formatarDataHoraBr } from "@shared/datas";
 import type { Area, Equipment, Setor } from "@shared/inventarioMapa";
-import { formatDateTime, nowIso } from "./ids";
-import { statusLabels } from "../constants";
+import { perifericosDoEquipamento, type ColunaInventario } from "@shared/inventarioRelatorio";
+import { PDF_MARGEM, cabecalhoPdf, estilosTabelaPdf, larguraDasColunas, rodapePdf } from "@shared/pdfRelatorio";
 
 interface SetorGrupo {
   nome: string;
@@ -62,17 +65,6 @@ function agrupar(equipments: Equipment[], setores: Setor[], areas: Area[]): Area
   return grupos;
 }
 
-function perifericoResumo(eq: Equipment): string {
-  if (!eq.perifericos.length) return "—";
-  return eq.perifericos
-    .map((p) => {
-      const desc = p.descricao ? ` - ${p.descricao}` : "";
-      const pat = p.patrimonio ? ` (${p.patrimonio})` : "";
-      return `${p.tipo}${desc}${pat}`;
-    })
-    .join("\n");
-}
-
 function slug(nome: string): string {
   return (
     nome
@@ -95,48 +87,29 @@ function baixarBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-const COLUNAS = [
-  "Nome",
-  "Patrimônio",
-  "Endereço MAC",
-  "Sistema Operacional",
-  "Responsável",
-  "Departamento",
-  "Status",
-  "Periféricos",
-];
-
-function linhaEquipamento(eq: Equipment): string[] {
-  return [
-    eq.geral.nome,
-    eq.geral.patrimonio,
-    eq.geral.mac,
-    eq.geral.sistemaOperacional,
-    eq.geral.responsavel,
-    eq.geral.departamento,
-    statusLabels[eq.geral.status],
-    perifericoResumo(eq),
-  ];
+/** Linha de contagem que os três formatos repetem no topo. */
+function contagem(equipments: Equipment[], setores: Setor[], areas: Area[]): string {
+  return (
+    `${contar(equipments.length, "equipamento", "equipamentos")}` +
+    ` · ${contar(setores.length, "setor", "setores")}` +
+    ` · ${contar(areas.length, "área", "áreas")}`
+  );
 }
 
-/* Excel (.xlsx) */
-export function exportExcel(equipments: Equipment[], setores: Setor[], areas: Area[], nome = "inventario") {
+/* Excel (.xlsx) — Área e Setor sempre na frente, depois as colunas escolhidas. */
+export function exportExcel(
+  equipments: Equipment[],
+  setores: Setor[],
+  areas: Area[],
+  colunas: readonly ColunaInventario[],
+  nome = "inventario",
+) {
   const grupos = agrupar(equipments, setores, areas);
+  const cabecalho = ["Área", "Setor", ...colunas.map((c) => c.rotulo)];
 
-  const equipRows = grupos.flatMap((a) =>
+  const linhas = grupos.flatMap((a) =>
     a.setores.flatMap((s) =>
-      s.itens.map((eq) => ({
-        Área: a.nome,
-        Setor: s.nome,
-        Nome: eq.geral.nome,
-        Patrimônio: eq.geral.patrimonio,
-        "Endereço MAC": eq.geral.mac,
-        "Sistema Operacional": eq.geral.sistemaOperacional,
-        Responsável: eq.geral.responsavel,
-        Departamento: eq.geral.departamento,
-        Status: statusLabels[eq.geral.status],
-        "Qtd. Periféricos": eq.perifericos.length,
-      })),
+      s.itens.map((eq) => [a.nome, s.nome, ...colunas.map((c) => (c.valorPlanilha ?? c.texto)(eq))]),
     ),
   );
 
@@ -157,96 +130,118 @@ export function exportExcel(equipments: Equipment[], setores: Setor[], areas: Ar
 
   const wb = XLSX.utils.book_new();
 
-  const wsEquip = XLSX.utils.json_to_sheet(equipRows.length ? equipRows : [{ Área: "", Setor: "", Nome: "" }]);
-  wsEquip["!cols"] = [
-    { wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 16 }, { wch: 16 },
-    { wch: 18 }, { wch: 16 }, { wch: 14 }, { wch: 12 }, { wch: 14 },
-  ];
+  const wsEquip = XLSX.utils.aoa_to_sheet([cabecalho, ...linhas]);
+  wsEquip["!cols"] = cabecalho.map((rotulo, i) => ({
+    wch: Math.min(50, Math.max(rotulo.length, ...linhas.map((l) => String(l[i] ?? "").length)) + 2),
+  }));
+  wsEquip["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: linhas.length, c: cabecalho.length - 1 } }) };
   XLSX.utils.book_append_sheet(wb, wsEquip, "Equipamentos");
 
-  const wsPerif = XLSX.utils.json_to_sheet(
-    perifRows.length
-      ? perifRows
-      : [{ Área: "", Setor: "", Computador: "", Tipo: "", "Descrição / Modelo": "", Patrimônio: "" }],
-  );
-  wsPerif["!cols"] = [{ wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 26 }, { wch: 16 }];
-  XLSX.utils.book_append_sheet(wb, wsPerif, "Periféricos");
+  /* Aba de periféricos só quando a coluna foi escolhida: quem tirou "Periféricos" do relatório não
+     quer a lista deles numa aba à parte. */
+  if (colunas.some((c) => c.key === "perifericos" || c.key === "qtdPerifericos")) {
+    const wsPerif = XLSX.utils.json_to_sheet(
+      perifRows.length
+        ? perifRows
+        : [{ Área: "", Setor: "", Computador: "", Tipo: "", "Descrição / Modelo": "", Patrimônio: "" }],
+    );
+    wsPerif["!cols"] = [{ wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 26 }, { wch: 16 }];
+    XLSX.utils.book_append_sheet(wb, wsPerif, "Periféricos");
+  }
 
   XLSX.writeFile(wb, `${slug(nome)}.xlsx`);
 }
 
-/* PDF */
-export function exportPdf(equipments: Equipment[], setores: Setor[], areas: Area[], nome = "inventario") {
+/*
+ * PDF — padrão dos relatórios (`shared/pdfRelatorio.ts`): logo, título, emissão, cada célula em uma
+ * linha, páginas numeradas. Agrupado por Área → Setor; as larguras são calculadas UMA vez sobre todos
+ * os equipamentos, para as colunas ficarem alinhadas de um setor para o outro.
+ */
+export async function exportPdf(
+  equipments: Equipment[],
+  setores: Setor[],
+  areas: Area[],
+  colunas: readonly ColunaInventario[],
+  nome = "inventario",
+) {
   const grupos = agrupar(equipments, setores, areas);
-  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const emitidoEm = new Date();
+  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const marginX = 14;
+  const M = PDF_MARGEM;
+  const rodapeLivre = 12;
 
-  doc.setFontSize(16);
-  doc.setTextColor(15, 23, 42);
-  doc.text("Inventário de Equipamentos por Área e Setor", marginX, 16);
-  doc.setFontSize(10);
-  doc.setTextColor(120, 120, 120);
-  doc.text(`Gerado em ${formatDateTime(nowIso())}`, marginX, 22);
-  doc.text(
-    `${equipments.length} equipamento(s) · ${setores.length} setor(es) · ${areas.length} área(s)`,
-    pageWidth - marginX,
-    22,
-    { align: "right" },
-  );
+  let y = cabecalhoPdf(doc, {
+    logo: await carregarLogoPdf(),
+    titulo: "Inventário de Equipamentos",
+    emitidoEm,
+    contagem: contagem(equipments, setores, areas),
+    filtros: "Por área e setor",
+  });
 
-  let y = 30;
+  const cabecalho = colunas.map((c) => c.rotulo);
+  const corpoDe = (itens: Equipment[]) => itens.map((eq) => colunas.map((c) => c.texto(eq)));
+  const { letra, larguras } = larguraDasColunas(doc, cabecalho, corpoDe(equipments), pageWidth - 2 * M);
+  const estilos = estilosTabelaPdf(letra, larguras, colunas.map((c) => c.align ?? "left"));
+
   const garantirEspaco = (altura: number) => {
-    if (y > pageHeight - altura) {
+    if (y > pageHeight - rodapeLivre - altura) {
       doc.addPage();
-      y = 20;
+      y = M;
     }
   };
 
   grupos.forEach((area) => {
-    garantirEspaco(24);
-    doc.setFontSize(14);
+    garantirEspaco(22);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
     doc.setTextColor(15, 23, 42);
-    doc.text(area.nome.toUpperCase(), marginX, y);
-    y += 6;
+    doc.text(area.nome.toUpperCase(), M, y + 4);
+    y += 7;
 
     area.setores.forEach((setor) => {
-      garantirEspaco(24);
-      doc.setFontSize(11);
+      garantirEspaco(16);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9.5);
       doc.setTextColor(51, 65, 85);
-      doc.text(`${setor.nome}  (${setor.itens.length})`, marginX + 2, y);
-      y += 2;
+      doc.text(`${setor.nome}  (${setor.itens.length})`, M, y + 3);
+      y += 4.5;
 
       if (setor.itens.length === 0) {
-        doc.setFontSize(9);
+        doc.setFont("helvetica", "italic");
+        doc.setFontSize(8);
         doc.setTextColor(150, 150, 150);
-        doc.text("Nenhum equipamento neste setor.", marginX + 2, y + 5);
-        y += 11;
+        doc.text("Nenhum equipamento neste setor.", M, y + 3);
+        y += 7;
         return;
       }
 
       autoTable(doc, {
-        startY: y + 2,
-        head: [COLUNAS],
-        body: setor.itens.map(linhaEquipamento),
-        styles: { fontSize: 8, cellPadding: 1.6, valign: "top", textColor: [30, 41, 59] },
-        headStyles: { fillColor: [34, 211, 238], textColor: [10, 15, 28], fontStyle: "bold" },
-        alternateRowStyles: { fillColor: [244, 247, 250] },
-        columnStyles: { 7: { cellWidth: 68 } },
-        margin: { left: marginX + 2, right: marginX },
+        startY: y,
+        margin: { left: M, right: M, top: M, bottom: rodapeLivre },
+        head: [cabecalho],
+        body: corpoDe(setor.itens),
+        ...estilos,
+        showHead: "everyPage",
       });
-
-      y = (doc as any).lastAutoTable.finalY + 6;
+      y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5;
     });
 
-    y += 3;
+    y += 2;
   });
 
+  rodapePdf(doc, { origem: "Almoxarifado de TI → Mapa de Inventário", emitidoEm });
   doc.save(`${slug(nome)}.pdf`);
 }
 
 /* Word (.docx) */
+
+/** No Word a célula comporta várias linhas: cada periférico numa linha, como sempre foi. */
+function textoNoWord(c: ColunaInventario, eq: Equipment): string {
+  return c.key === "perifericos" ? perifericosDoEquipamento(eq).join("\n") || "—" : c.texto(eq);
+}
+
 function docxCell(text: string, opts: { bold?: boolean } = {}) {
   return new TableCell({
     children: [
@@ -259,15 +254,21 @@ function docxCell(text: string, opts: { bold?: boolean } = {}) {
   });
 }
 
-export async function exportDocx(equipments: Equipment[], setores: Setor[], areas: Area[], nome = "inventario") {
+export async function exportDocx(
+  equipments: Equipment[],
+  setores: Setor[],
+  areas: Area[],
+  colunas: readonly ColunaInventario[],
+  nome = "inventario",
+) {
   const grupos = agrupar(equipments, setores, areas);
 
   const children: (Paragraph | Table)[] = [
-    new Paragraph({ text: "Inventário de Equipamentos por Área e Setor", heading: HeadingLevel.HEADING_1 }),
+    new Paragraph({ text: "Inventário de Equipamentos", heading: HeadingLevel.HEADING_1 }),
     new Paragraph({
       children: [
         new TextRun({
-          text: `Gerado em ${formatDateTime(nowIso())} · ${equipments.length} equipamento(s) · ${setores.length} setor(es) · ${areas.length} área(s)`,
+          text: `Emitido em ${formatarDataHoraBr(new Date())} · ${contagem(equipments, setores, areas)}`,
           color: "777777",
           size: 18,
         }),
@@ -291,8 +292,8 @@ export async function exportDocx(equipments: Equipment[], setores: Setor[], area
         return;
       }
 
-      const headerRow = new TableRow({ tableHeader: true, children: COLUNAS.map((c) => docxCell(c, { bold: true })) });
-      const rows = setor.itens.map((eq) => new TableRow({ children: linhaEquipamento(eq).map((v) => docxCell(v)) }));
+      const headerRow = new TableRow({ tableHeader: true, children: colunas.map((c) => docxCell(c.rotulo, { bold: true })) });
+      const rows = setor.itens.map((eq) => new TableRow({ children: colunas.map((c) => docxCell(textoNoWord(c, eq))) }));
 
       children.push(
         new Table({

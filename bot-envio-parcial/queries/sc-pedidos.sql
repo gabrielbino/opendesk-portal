@@ -16,7 +16,7 @@ left join VENDE ve on pd.Cod_Vendedor = ve.Codigo
 left join GEREN ge on ve.Cod_Gerencia = ge.Codigo
 
 where Status1 <> 'C'
-and ge.Descricao in ('GVSC CAPITAL','GVSC OESTE','GVSC NORTE','GV KA MICHEL') 
+and ge.Descricao in ('GVSC CAPITAL','GVSC OESTE','GVSC NORTE','GV KEY ACCOUNT') 
 and Dat_Pedido >= CAST(GETDATE() AS DATE) and Dat_Pedido < CAST(DATEADD(DAY,1,GETDATE()) AS DATE)
 and C_VlrPedido > 0
 and Tip_Faturamento in ('FAT','FCR')

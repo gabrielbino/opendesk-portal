@@ -2,6 +2,8 @@ import { z } from "zod";
 import * as XLSX from "xlsx";
 
 import { ACTIONS, MODULES } from "@shared/permissions";
+import { hojeSP } from "@shared/datas";
+import { eansPorCodigo, regioesDe } from "../eanProdutos";
 import { protectedProcedure, router } from "../_core/trpc";
 import { requirePermission } from "../permissionMiddleware";
 import {
@@ -85,12 +87,14 @@ export const rupturasRouter = router({
         : null;
       const rows = sel ? linhas.filter((l) => sel.has(`${l.region}-${l.codigo}`)) : linhas;
 
+      const eans = await eansPorCodigo(regioesDe(input.region), rows.map((l) => l.codigo));
       const headers = [
-        "Código", "Produto", "Fornecedor", "Comprador", "UF", "Tipo",
+        "Código", "EAN", "Produto", "Fornecedor", "Comprador", "UF", "Tipo",
         "Situação", "Dias Estoque", "Estoque", "Vda. Média", "Valor Custo (R$)", "% Ruptura Marca",
       ];
       const aoa = rows.map((l) => [
         l.codigo,
+        eans.get(l.codigo) ?? "",
         l.nomeProduto,
         l.fornecedor,
         l.comprador ?? "Não atribuído",
@@ -106,7 +110,7 @@ export const rupturasRouter = router({
 
       const ws = XLSX.utils.aoa_to_sheet([headers, ...aoa]);
       const colWidths: Record<string, number> = {
-        "Produto": 40, "Fornecedor": 28, "Comprador": 18, "Situação": 12, "Valor Custo (R$)": 16, "% Ruptura Marca": 16,
+        "EAN": 16, "Produto": 40, "Fornecedor": 28, "Comprador": 18, "Situação": 12, "Valor Custo (R$)": 16, "% Ruptura Marca": 16,
       };
       ws["!cols"] = headers.map((h) => ({ wch: colWidths[h] ?? 12 }));
 
@@ -116,7 +120,7 @@ export const rupturasRouter = router({
 
       return {
         base64: buffer.toString("base64"),
-        filename: `rupturas_${input.region}_${new Date().toISOString().split("T")[0]}.xlsx`,
+        filename: `rupturas_${input.region}_${hojeSP()}.xlsx`,
       };
     }),
 

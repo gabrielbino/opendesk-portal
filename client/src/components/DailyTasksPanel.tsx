@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { Plus, CheckCircle2, Circle, Clock, Trash2, Calendar as CalendarIcon, User } from 'lucide-react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { useConfirmacao } from '@/hooks/useConfirmacao';
 
 interface DailyTasksPanelProps {
   projectId: number;
@@ -25,6 +26,7 @@ export function DailyTasksPanel({ projectId }: DailyTasksPanelProps) {
   });
 
   const utils = trpc.useUtils();
+  const confirmacao = useConfirmacao();
   const { data: tasks = [], isLoading } = trpc.dailyTasks.listByProject.useQuery({ projectId });
 
   const createMutation = trpc.dailyTasks.create.useMutation({
@@ -216,11 +218,15 @@ export function DailyTasksPanel({ projectId }: DailyTasksPanelProps) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => {
-                    if (confirm('Deseja excluir esta tarefa?')) {
-                      deleteMutation.mutate({ id: task.id });
-                    }
-                  }}
+                  onClick={() =>
+                    confirmacao.confirmar({
+                      title: `Excluir a tarefa "${task.title}"?`,
+                      description: 'Não dá para desfazer.',
+                      confirmLabel: 'Excluir',
+                      destructive: true,
+                      onConfirm: () => deleteMutation.mutateAsync({ id: task.id }),
+                    })
+                  }
                 >
                   <Trash2 className="w-4 h-4 text-red-600" />
                 </Button>
@@ -228,6 +234,7 @@ export function DailyTasksPanel({ projectId }: DailyTasksPanelProps) {
             ))}
           </div>
         )}
+        {confirmacao.dialogo}
       </CardContent>
     </Card>
   );

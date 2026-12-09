@@ -4,6 +4,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { UserAvatarById } from "@/components/UserAvatar";
 import {
   Dialog,
   DialogContent,
@@ -152,7 +153,10 @@ export default function WhatsNewPopup() {
         </Button>
       </DialogTrigger>
 
-      <DialogContent className="max-w-lg max-h-[80vh] p-0 gap-0 overflow-hidden">
+      <DialogContent
+        padded={false}
+        className="flex max-h-[calc(100dvh-2rem)] max-w-lg flex-col gap-0 overflow-hidden"
+      >
         {/* Header */}
         <DialogHeader className="px-5 pt-5 pb-3 border-b border-border">
           <div className="flex items-center gap-3">
@@ -286,9 +290,7 @@ export default function WhatsNewPopup() {
 
                             {/* User & time */}
                             <div className="flex items-center gap-2 mt-2">
-                              <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[9px] font-bold">
-                                {(activity.userName || "?").split(" ").map((n: string) => n[0]).join("").slice(0, 2).toUpperCase()}
-                              </div>
+                              <UserAvatarById userId={activity.userId} name={activity.userName} className="h-5 w-5" fallbackClassName="text-[9px]" />
                               <span className="text-xs text-muted-foreground">
                                 {activity.userName}
                               </span>

@@ -7,14 +7,17 @@
  * tipos vivem em @shared/indicadoresHistorico. Ver docs/indicadores-handoff.md.
  */
 
-import { and, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { indicadoresPedidoLayoutHist } from "../drizzle/schema";
-import { partesSP } from "@shared/agenda";
+import { partesSP } from "@shared/datas";
 import { dataSP } from "@shared/monitorArquivosBackup";
 import {
   clampHHMM,
+  curvaDoDia,
+  type CurvaComparada,
   dentroDaJanela,
+  ehDiaUtil,
   formatarHHMM,
   slot30,
   type HistoricoLayout,
@@ -180,7 +183,8 @@ export async function getHistoricoLayout(agora: Date = new Date(), dias = 14): P
     }
   }
 
-  const diasOrdenados = Array.from(porDia.keys()).sort();
+  // Só dias úteis (seg–sex): o comparativo e o sparkline ignoram fim de semana.
+  const diasOrdenados = Array.from(porDia.keys()).filter(ehDiaUtil).sort();
   const serie = (reg: "SC" | "RS" | "UNIFICADO") => diasOrdenados.map((dia) => porDia.get(dia)![reg]);
 
   return {
@@ -189,5 +193,41 @@ export async function getHistoricoLayout(agora: Date = new Date(), dias = 14): P
     UNIFICADO: serie("UNIFICADO"),
     desde: diasOrdenados[0] ?? null,
     alvo,
+  };
+}
+
+async function fotosDoDia(conn: Awaited<ReturnType<typeof db>>, dia: string) {
+  return conn
+    .select({
+      hhmm: indicadoresPedidoLayoutHist.hhmm,
+      estado: indicadoresPedidoLayoutHist.estado,
+      valorPedido: indicadoresPedidoLayoutHist.valorPedido,
+      qtdTotal: indicadoresPedidoLayoutHist.qtdTotal,
+    })
+    .from(indicadoresPedidoLayoutHist)
+    .where(eq(indicadoresPedidoLayoutHist.dia, dia));
+}
+
+/**
+ * Curva de HOJE por horário (Modo TV) e a do **último dia útil com fotos** antes de hoje, para o
+ * gráfico comparar o ritmo do dia com o anterior. Útil e não "ontem": na segunda, ontem é domingo,
+ * sem movimento, e a comparação diria que tudo está acima. Procura até 10 dias para trás (cobre
+ * feriado emendado); sem foto nessa janela, `anterior` é null e o gráfico mostra só hoje.
+ */
+export async function getCurvaDoDia(agora: Date = new Date()): Promise<CurvaComparada> {
+  const conn = await db();
+  const hoje = dataSP(agora);
+  const desde = dataSP(new Date(agora.getTime() - 10 * DIA_MS));
+  const [fotosHoje, dias] = await Promise.all([
+    fotosDoDia(conn, hoje),
+    conn
+      .selectDistinct({ dia: indicadoresPedidoLayoutHist.dia })
+      .from(indicadoresPedidoLayoutHist)
+      .where(and(lt(indicadoresPedidoLayoutHist.dia, hoje), gte(indicadoresPedidoLayoutHist.dia, desde))),
+  ]);
+  const diaAnterior = dias.map((d) => d.dia).filter(ehDiaUtil).sort().at(-1) ?? null;
+  return {
+    ...curvaDoDia(fotosHoje),
+    anterior: diaAnterior ? { dia: diaAnterior, ...curvaDoDia(await fotosDoDia(conn, diaAnterior)) } : null,
   };
 }

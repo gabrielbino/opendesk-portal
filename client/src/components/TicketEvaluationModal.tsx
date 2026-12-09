@@ -1,6 +1,14 @@
 import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Star, X, CheckCircle, Loader2 } from 'lucide-react';
+import { Star, CheckCircle, Info, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { trpc } from '@/lib/trpc';
 import { toast } from 'sonner';
 
@@ -49,43 +57,27 @@ export default function TicketEvaluationModal({
 
   const activeRating = hoveredRating || rating;
 
+  /*
+    Base `ui/dialog` do projeto (set/2026). Antes: overlay `fixed inset-0` a mao em `z-[200]`
+    (acima de TUDO, inclusive das modais do projeto em z-50), fundo `bg-[#0f172a]` fixo — que
+    ignora o tema claro — e um X proprio. Ver CLAUDE.md › Modais.
+  */
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[200] flex items-center justify-center p-4"
-        style={{ background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)' }}
-      >
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0, y: 20 }}
-          animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{ scale: 0.9, opacity: 0, y: 20 }}
-          transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-          className="bg-[#0f172a] border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between p-6 border-b border-border">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center">
-                <CheckCircle size={20} className="text-emerald-700" />
-              </div>
-              <div>
-                <h2 className="text-foreground font-semibold text-base">Avaliar Atendimento</h2>
-                <p className="text-muted-foreground text-xs mt-0.5">Sua avaliação é sigilosa</p>
-              </div>
+    <Dialog open onOpenChange={(aberto) => !aberto && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 dark:bg-emerald-950">
+              <CheckCircle size={20} className="text-emerald-700 dark:text-emerald-300" />
             </div>
-            <button
-              onClick={onClose}
-              className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <X size={18} />
-            </button>
+            <div className="min-w-0">
+              <DialogTitle>Avaliar Atendimento</DialogTitle>
+              <DialogDescription>Sua avaliação é sigilosa</DialogDescription>
+            </div>
           </div>
+        </DialogHeader>
 
-          {/* Body */}
-          <div className="p-6 space-y-6">
+        <div className="space-y-6">
             {/* Ticket info */}
             <div className="bg-card rounded-xl p-4 border border-white/5">
               <p className="text-xs text-muted-foreground mb-1">Chamado</p>
@@ -118,14 +110,9 @@ export default function TicketEvaluationModal({
                 ))}
               </div>
               {activeRating > 0 && (
-                <motion.p
-                  key={activeRating}
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="text-center text-sm text-amber-500 font-medium"
-                >
+                <p className="text-center text-sm font-medium text-amber-600">
                   {ratingLabels[activeRating]}
-                </motion.p>
+                </p>
               )}
               {activeRating === 0 && (
                 <p className="text-center text-sm text-muted-foreground">Clique em uma estrela para avaliar</p>
@@ -142,45 +129,43 @@ export default function TicketEvaluationModal({
                 onChange={(e) => setObservation(e.target.value)}
                 placeholder="Descreva sua experiência com o atendimento..."
                 rows={3}
-                className="w-full rounded-xl bg-card border border-border text-foreground placeholder-slate-500 p-3 text-sm focus:outline-none focus:border-cyan-300 focus:bg-muted/50 transition-all resize-none"
+                className="w-full resize-none rounded-lg border border-input bg-background p-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 maxLength={500}
               />
               <p className="text-xs text-muted-foreground text-right mt-1">{observation.length}/500</p>
             </div>
 
             {/* Sigilo notice */}
-            <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 flex items-start gap-2">
-              <div className="w-4 h-4 rounded-full bg-blue-200 flex items-center justify-center shrink-0 mt-0.5">
-                <span className="text-blue-700 text-[10px] font-bold">i</span>
-              </div>
-              <p className="text-xs text-blue-700">
-                Sua avaliação é <strong>sigilosa</strong>. O administrador visualiza apenas o setor, nota e observação — sem identificação pessoal.
-              </p>
-            </div>
+            <Alert>
+              <Info className="h-4 w-4" />
+              <AlertDescription className="text-xs">
+                Sua avaliação é <strong>sigilosa</strong>. O administrador visualiza apenas o setor,
+                nota e observação — sem identificação pessoal.
+              </AlertDescription>
+            </Alert>
           </div>
 
-          {/* Footer */}
-          <div className="p-6 pt-0 flex gap-3">
-            <button
-              onClick={onClose}
-              className="flex-1 px-4 py-2.5 rounded-xl border border-border text-muted-foreground hover:bg-card hover:text-foreground transition-all text-sm font-medium"
-            >
-              Cancelar
-            </button>
-            <button
-              onClick={handleSubmit}
-              disabled={rating === 0 || evaluateMutation.isPending}
-              className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-500 text-white hover:bg-emerald-400 transition-all text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-            >
-              {evaluateMutation.isPending ? (
-                <><Loader2 size={16} className="animate-spin" /> Enviando...</>
-              ) : (
-                <><CheckCircle size={16} /> Concluir e Enviar</>
-              )}
-            </button>
-          </div>
-        </motion.div>
-      </motion.div>
-    </AnimatePresence>
+        <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
+          <Button variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            onClick={handleSubmit}
+            disabled={rating === 0 || evaluateMutation.isPending}
+            className="gap-2"
+          >
+            {evaluateMutation.isPending ? (
+              <>
+                <Loader2 size={16} className="animate-spin" /> Enviando…
+              </>
+            ) : (
+              <>
+                <CheckCircle size={16} /> Concluir e Enviar
+              </>
+            )}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

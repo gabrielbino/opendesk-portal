@@ -13,6 +13,7 @@ import {
   ListChecks,
   QrCode,
   MoreVertical,
+  MoonStar,
   PackageCheck,
   RadioTower,
   RefreshCw,
@@ -22,9 +23,10 @@ import type { ReactNode } from "react";
 
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { ACTIONS, MODULES, hasPermission } from "@shared/permissions";
-import type { StatusCor } from "@shared/monitorArquivos";
+import { DIAS_DORMENTE, type StatusCor } from "@shared/monitorArquivos";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -52,8 +54,12 @@ import type { ConfigRow, PainelItem, VistaMonitor } from "@/components/monitor-a
 /** Descritor de um KPI do topo (drill-down por cor). Um conjunto por visão. */
 type KpiDesc = { cor: StatusCor; icon: ReactNode; iconColor: string; valueColor: string; sublabel: string; danger?: boolean };
 
+/* Ordem: vermelho (urgência) e, depois, DA MAIS ANTIGA PARA A MAIS RECENTE — dormente (28d+) →
+   amarelo (>1 dia) → azul (hoje) → verde (última hora). Mesma ordem no grid (PESO), no resumo e na
+   imagem do WhatsApp. */
 const KPIS_PEDIDOS: KpiDesc[] = [
   { cor: "vermelho", icon: <AlertTriangle />, iconColor: "text-red-600", valueColor: "text-red-600", sublabel: "pedido caiu e não foi lido", danger: true },
+  { cor: "dormente", icon: <MoonStar />, iconColor: "text-violet-600", valueColor: "text-violet-600", sublabel: `sem pedidos há mais de ${DIAS_DORMENTE} dias` },
   { cor: "amarelo", icon: <FolderClock />, iconColor: "text-amber-600", valueColor: "text-amber-600", sublabel: "sem pedido hoje" },
   { cor: "azul", icon: <PackageCheck />, iconColor: "text-blue-600", valueColor: "text-blue-600", sublabel: "último pedido há mais de 1 hora" },
   { cor: "verde", icon: <CheckCircle2 />, iconColor: "text-emerald-600", valueColor: "text-emerald-600", sublabel: "pedido na última hora" },
@@ -104,7 +110,7 @@ export default function MonitorIntegracoes() {
   // Itens da visão ativa.
   const itens = vista === "listas" ? listasItens : pedidosItens;
 
-  const ZERO: Record<StatusCor, number> = { vermelho: 0, amarelo: 0, azul: 0, verde: 0, inativo: 0 };
+  const ZERO: Record<StatusCor, number> = { vermelho: 0, amarelo: 0, azul: 0, verde: 0, dormente: 0, inativo: 0 };
   const contarCor = (arr: PainelItem[]) => {
     const c = { ...ZERO };
     for (const it of arr) c[it.status.cor]++;
@@ -156,7 +162,7 @@ export default function MonitorIntegracoes() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-background">
-      <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-4")}>
         {/* Header */}
         <PanelHeader
           onBack={() => setLocation("/indicadores")}
@@ -244,7 +250,7 @@ export default function MonitorIntegracoes() {
 
         {/* KPIs por cor (clicáveis = filtro/drill-down na tabela). Clicar de novo no selecionado
             limpa o filtro. O conjunto muda conforme a visão (pedidos × listas). */}
-        <KpiGrid cols={vista === "listas" ? 3 : 4}>
+        <KpiGrid cols={vista === "listas" ? 3 : 5}>
           {kpis.map((k) => {
             const valor = kpiContagem[k.cor];
             const alerta = Boolean(k.danger) && valor > 0;

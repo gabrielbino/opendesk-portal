@@ -4,7 +4,7 @@ import { montarResumoImagem, type ResumoItem } from "@shared/monitorArquivosResu
 import type { StatusCor } from "@shared/monitorArquivos";
 
 const item = (nome: string, cor: StatusCor, detalhe = ""): ResumoItem => ({ nome, cor, detalhe });
-const ZERO: Record<StatusCor, number> = { vermelho: 0, amarelo: 0, azul: 0, verde: 0, inativo: 0 };
+const ZERO: Record<StatusCor, number> = { vermelho: 0, amarelo: 0, azul: 0, verde: 0, dormente: 0, inativo: 0 };
 
 describe("montarResumoImagem", () => {
   it("conta os KPIs de pedidos por cor a partir dos itens", () => {
@@ -17,7 +17,7 @@ describe("montarResumoImagem", () => {
       },
       { incluirPedidos: true, incluirListas: true },
     );
-    expect(p.pedidos.kpis).toEqual({ vermelho: 1, amarelo: 0, azul: 1, verde: 2, inativo: 0 });
+    expect(p.pedidos.kpis).toEqual({ vermelho: 1, amarelo: 0, azul: 1, verde: 2, dormente: 0, inativo: 0 });
     expect(p.pedidos.mostrar).toBe(true);
   });
 

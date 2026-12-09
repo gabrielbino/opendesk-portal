@@ -1,4 +1,5 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, bigint, json, boolean, index, date, decimal, double, uniqueIndex, tinyint } from "drizzle-orm/mysql-core";
+import { int, mysqlEnum, mysqlTable, text, longtext, timestamp, varchar, bigint, json, boolean, index, date, datetime, decimal, double, uniqueIndex, tinyint, primaryKey } from "drizzle-orm/mysql-core";
+import type { ValoresPorEstado } from "../shared/avisoRecebimento";
 
 /**
  * Core user table backing auth flow.
@@ -14,8 +15,6 @@ export const users = mysqlTable("sys_usuarios", {
   passwordHash: varchar("passwordHash", { length: 255 }),
   loginMethod: mysqlEnum("loginMethod", ["internal", "oauth"]).default("internal").notNull(),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
-  /** Approval status for new registrations */
-  approvalStatus: mysqlEnum("approvalStatus", ["pending", "approved", "rejected"]).default("pending").notNull(),
   /** Department ID - references departments table */
   departmentId: int("departmentId"),
   /** Permission group ID (optional) */
@@ -31,10 +30,268 @@ export const users = mysqlTable("sys_usuarios", {
   avatarUrl: text("avatarUrl"),
   /** WhatsApp corporativo (E.164, só dígitos) — opcional; espelhado na base de contatos. */
   whatsapp: varchar("whatsapp", { length: 20 }),
+  /**
+   * Versão da sessão — o que permite **derrubar todos os cookies** de um usuário (set/2026).
+   *
+   * O cookie é um JWT de 1 ano e não havia como revogá-lo: redefinir a senha não expulsava quem já
+   * estava dentro, justamente no caso em que isso mais importa (a redefinição costuma ser resposta
+   * a acesso indevido). O número entra no JWT e é conferido a cada requisição; incrementar aqui
+   * invalida tudo o que foi emitido antes.
+   *
+   * Padrão **0**, e cookie sem o campo também vale 0 — foi assim que a coluna pôde entrar sem
+   * deslogar o portal inteiro no deploy.
+   */
+  tokenVersion: int("tokenVersion").default(0).notNull(),
 });
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+
+/**
+ * Cadastro AGUARDANDO verificação por código de e-mail (set/2026).
+ *
+ * O cadastro pendente **não é um usuário**. Ele vive aqui até o código ser confirmado, e só
+ * então vira linha em `sys_usuarios`. Fosse o contrário — usuário criado "não verificado" —, eu
+ * poderia me cadastrar com o e-mail de um colega, nunca confirmar, e o endereço dele ficaria
+ * ocupado: ele receberia "este e-mail já está cadastrado" e não conseguiria entrar. Com a tabela
+ * à parte, uma tentativa nova simplesmente substitui a pendência, e `sys_usuarios` só contém gente
+ * que provou ter a caixa.
+ *
+ * `codigoHash` é HMAC-SHA256 com o `JWT_SECRET` — nunca o código em claro (ver
+ * `server/cadastroCodigo.ts`). Os contadores de envio moram aqui, e não em memória, porque estado
+ * de processo não sobrevive a restart.
+ */
+export const cadastroPendente = mysqlTable("sys_cadastro_pendente", {
+  id: int("id").autoincrement().primaryKey(),
+  /** Sempre normalizado em minúsculas; é chave natural e entra no cálculo do hash. */
+  email: varchar("email", { length: 320 }).notNull().unique(),
+  name: varchar("name", { length: 255 }).notNull(),
+  passwordHash: varchar("passwordHash", { length: 255 }).notNull(),
+  departmentId: int("departmentId"),
+  /** HMAC-SHA256 em hex (64 caracteres). */
+  codigoHash: varchar("codigoHash", { length: 64 }).notNull(),
+  expiraEm: bigint("expiraEm", { mode: "number" }).notNull(),
+  tentativas: int("tentativas").default(0).notNull(),
+  ultimoEnvioEm: bigint("ultimoEnvioEm", { mode: "number" }).notNull(),
+  enviosNaJanela: int("enviosNaJanela").default(1).notNull(),
+  janelaEnvioEm: bigint("janelaEnvioEm", { mode: "number" }).notNull(),
+  criadoEm: timestamp("criadoEm").defaultNow().notNull(),
+}, (table) => ({
+  expiraIdx: index("sys_cadastro_pendente_expira_idx").on(table.expiraEm),
+}));
+
+export type CadastroPendenteRow = typeof cadastroPendente.$inferSelect;
+
+/**
+ * Personalização dos MODELOS DE E-MAIL, editada em Administração (set/2026).
+ *
+ * **Ausência de linha é estado válido**: sem registro, o modelo usa o padrão declarado em
+ * `shared/emailTemplates.ts`. É isso que faz o portal enviar e-mail corretamente no instante do
+ * deploy, antes de alguém abrir a tela — configuração que precisa existir para o sistema funcionar
+ * é configuração que alguém vai esquecer de fazer.
+ *
+ * `config` guarda o `ConfigEmail` inteiro em JSON, e não uma coluna por campo: campo novo é uma
+ * linha no registro do shared, sem migração de schema atrás.
+ */
+export const emailTemplate = mysqlTable("sys_email_template", {
+  /** O `id` do modelo em `MODELOS_EMAIL` (ex.: 'verificacao_cadastro'). */
+  id: varchar("id", { length: 64 }).primaryKey(),
+  config: json("config"),
+  /**
+   * Marca personalizada, como data URI. Vazio = usa a assinatura oficial embutida no código.
+   * Teto de 60 KB, a mesma régua do `avatarUrl`: `TEXT` do MySQL guarda 64 KB, e a tela
+   * redimensiona antes de enviar.
+   */
+  logoDataUri: text("logoDataUri"),
+  atualizadoEm: timestamp("atualizadoEm").defaultNow().onUpdateNow().notNull(),
+  atualizadoPorId: int("atualizadoPorId"),
+});
+
+export type EmailTemplateRow = typeof emailTemplate.$inferSelect;
+
+/**
+ * Token de RECUPERAÇÃO DE SENHA (set/2026) — um por usuário, substituído a cada pedido.
+ *
+ * Só existe linha para conta que EXISTE. Pedido para e-mail desconhecido não grava nada e
+ * responde a mesma coisa: sem isso, a tabela viraria depósito de endereços inventados por quem
+ * sondasse o formulário, e o tamanho dela contaria quem tem conta.
+ *
+ * `tokenHash` é HMAC-SHA256 com o `JWT_SECRET` (`server/tokenDescartavel.ts`), nunca o token em
+ * claro. `usadoEm` é o que torna o link de **uso único** — e ele é marcado só no POST que troca a
+ * senha, nunca ao abrir a página: filtro de segurança corporativo abre links de e-mail sozinho, e
+ * consumir na abertura faria o antivírus queimar o link antes da pessoa clicar.
+ */
+export const senhaToken = mysqlTable("sys_senha_token", {
+  id: int("id").autoincrement().primaryKey(),
+  /** Um token vivo por usuário: pedir de novo substitui o anterior. */
+  userId: int("userId").notNull().unique(),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull(),
+  expiraEm: bigint("expiraEm", { mode: "number" }).notNull(),
+  usadoEm: bigint("usadoEm", { mode: "number" }),
+  /* Contadores do teto de envio — na linha, não em memória (não sobrevive a restart). */
+  ultimoEnvioEm: bigint("ultimoEnvioEm", { mode: "number" }).notNull(),
+  enviosNaJanela: int("enviosNaJanela").default(1).notNull(),
+  janelaEnvioEm: bigint("janelaEnvioEm", { mode: "number" }).notNull(),
+  criadoEm: timestamp("criadoEm").defaultNow().notNull(),
+}, (table) => ({
+  expiraIdx: index("sys_senha_token_expira_idx").on(table.expiraEm),
+}));
+
+export type SenhaTokenRow = typeof senhaToken.$inferSelect;
+
+/* ════════════════════════════════════════════════════════════════════════════════════════════
+   PORTAL DO CLIENTE (out/2026) — contas de clientes da OpenDesk, FORA de `sys_usuarios`.
+
+   Misturar com os usuários internos obrigaria cada consulta interna (lista de usuários, chat,
+   presença, avisos aos admins…) a lembrar de excluir cliente; um filtro esquecido poria cliente
+   num seletor interno. Aqui a separação é estrutural. Desenho em docs/portal-externo.md.
+   ════════════════════════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * Conta de uma PESSOA do lado do cliente, identificada pelo e-mail. Ela ganha acesso a um CLIENTE
+ * PAGADOR (`externo_pagador`) provando a caixa do e-mail do cadastro dele, e passa a ver as lojas
+ * que ele paga (`externo_vinculo`).
+ *
+ * `versaoSessao` faz o papel do `tokenVersion` interno: vai no cookie e é conferida a cada
+ * requisição; desabilitar a conta, redefinir ou trocar a senha incrementa e derruba as sessões.
+ */
+export const externoConta = mysqlTable("externo_conta", {
+  id: int("id").autoincrement().primaryKey(),
+  /** Sempre normalizado em minúsculas. */
+  email: varchar("email", { length: 320 }).notNull().unique(),
+  nome: varchar("nome", { length: 255 }).notNull(),
+  passwordHash: varchar("passwordHash", { length: 255 }).notNull(),
+  ativo: boolean("ativo").notNull().default(true),
+  versaoSessao: int("versaoSessao").notNull().default(0),
+  criadoEm: timestamp("criadoEm").defaultNow().notNull(),
+  ultimoAcessoEm: timestamp("ultimoAcessoEm"),
+  desabilitadoEm: timestamp("desabilitadoEm"),
+  /** Usuário INTERNO (admin) que desabilitou. */
+  desabilitadoPorId: int("desabilitadoPorId"),
+  /**
+   * Campanha que trouxe a conta (`?o=` do link de divulgação, ex.: `nf` = folheto da nota fiscal).
+   * Gravada só na CRIAÇÃO — conta que já existe não tem a origem regravada. NULL = sem campanha.
+   */
+  origem: varchar("origem", { length: 20 }),
+});
+
+export type ExternoContaRow = typeof externoConta.$inferSelect;
+
+/**
+ * Acesso de uma conta a um CLIENTE PAGADOR. Nasce só da confirmação do código enviado ao e-mail do
+ * cadastro DO PAGADOR no ERP — o e-mail de uma filial não dá acesso (decisão de nov/2026).
+ *
+ * `emailCadastro` é o endereço que provou o acesso: se ele sair do cadastro no ERP, o acesso vira
+ * `suspenso` (`situacaoDoPagador` em shared/portalCliente.ts). Os nomes são foto do ERP, renovada a
+ * cada revalidação.
+ */
+export const externoPagador = mysqlTable("externo_pagador", {
+  id: int("id").autoincrement().primaryKey(),
+  contaId: int("contaId").notNull(),
+  /** `Cod_Cliente` do pagador = o `Cod_CliPag` das lojas que ele paga. */
+  codPagador: int("codPagador").notNull(),
+  cnpj: varchar("cnpj", { length: 14 }).notNull(),
+  razaoSocial: varchar("razaoSocial", { length: 255 }).notNull().default(""),
+  fantasia: varchar("fantasia", { length: 255 }).notNull().default(""),
+  emailCadastro: varchar("emailCadastro", { length: 320 }).notNull(),
+  situacao: mysqlEnum("situacao", ["ativo", "suspenso"]).notNull().default("ativo"),
+  motivoSuspensao: varchar("motivoSuspensao", { length: 20 }),
+  vinculadoEm: timestamp("vinculadoEm").defaultNow().notNull(),
+  verificadoEm: bigint("verificadoEm", { mode: "number" }).notNull(),
+  suspensoEm: bigint("suspensoEm", { mode: "number" }),
+}, (table) => ({
+  contaPagadorUnique: uniqueIndex("externo_pagador_conta_pagador_unique").on(table.contaId, table.codPagador),
+}));
+
+export type ExternoPagadorRow = typeof externoPagador.$inferSelect;
+
+/**
+ * Loja visível para a conta: ESPELHO das lojas que o pagador paga no ERP, refeito a cada
+ * revalidação (`espelharLojasDoPagador`). Loja que sai do grupo no ERP sai daqui; a que entra,
+ * aparece. Nenhuma loja entra por conta própria: só por um pagador ativo da conta.
+ */
+export const externoVinculo = mysqlTable("externo_vinculo", {
+  id: int("id").autoincrement().primaryKey(),
+  contaId: int("contaId").notNull(),
+  pagadorId: int("pagadorId").notNull(),
+  cnpj: varchar("cnpj", { length: 14 }).notNull(),
+  codCliente: int("codCliente"),
+  razaoSocial: varchar("razaoSocial", { length: 255 }).notNull().default(""),
+  fantasia: varchar("fantasia", { length: 255 }).notNull().default(""),
+  vinculadoEm: timestamp("vinculadoEm").defaultNow().notNull(),
+}, (table) => ({
+  contaCnpjUnique: uniqueIndex("externo_vinculo_conta_cnpj_unique").on(table.contaId, table.cnpj),
+  cnpjIdx: index("externo_vinculo_cnpj_idx").on(table.cnpj),
+  pagadorIdx: index("externo_vinculo_pagador_idx").on(table.pagadorId),
+}));
+
+export type ExternoVinculoRow = typeof externoVinculo.$inferSelect;
+
+/**
+ * Código do PRIMEIRO ACESSO, entre "pedi o código" e "liguei a loja". Uma linha por **CNPJ**: o
+ * teto de envio protege a caixa daquele cliente contra rajada, qualquer que seja o e-mail digitado.
+ *
+ * Guarda a foto do cadastro do momento do pedido para a confirmação não depender da API de novo.
+ * `verificadaEm` marca que o código foi conferido — a criação da conta (nome + senha) tem uma janela
+ * própria a partir dali (`CONCLUIR_CONTA_MIN`).
+ */
+export const externoPendencia = mysqlTable("externo_pendencia", {
+  id: int("id").autoincrement().primaryKey(),
+  cnpj: varchar("cnpj", { length: 14 }).notNull().unique(),
+  email: varchar("email", { length: 320 }).notNull(),
+  codCliente: int("codCliente"),
+  razaoSocial: varchar("razaoSocial", { length: 255 }).notNull().default(""),
+  fantasia: varchar("fantasia", { length: 255 }).notNull().default(""),
+  codigoHash: varchar("codigoHash", { length: 64 }).notNull(),
+  expiraEm: bigint("expiraEm", { mode: "number" }).notNull(),
+  tentativas: int("tentativas").default(0).notNull(),
+  verificadaEm: bigint("verificadaEm", { mode: "number" }),
+  ultimoEnvioEm: bigint("ultimoEnvioEm", { mode: "number" }).notNull(),
+  enviosNaJanela: int("enviosNaJanela").default(1).notNull(),
+  janelaEnvioEm: bigint("janelaEnvioEm", { mode: "number" }).notNull(),
+  criadoEm: timestamp("criadoEm").defaultNow().notNull(),
+}, (table) => ({
+  expiraIdx: index("externo_pendencia_expira_idx").on(table.expiraEm),
+}));
+
+export type ExternoPendenciaRow = typeof externoPendencia.$inferSelect;
+
+/** Token do "esqueci a senha" do cliente — espelho de `sys_senha_token`, por conta. */
+export const externoSenhaToken = mysqlTable("externo_senha_token", {
+  id: int("id").autoincrement().primaryKey(),
+  contaId: int("contaId").notNull().unique(),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull(),
+  expiraEm: bigint("expiraEm", { mode: "number" }).notNull(),
+  usadoEm: bigint("usadoEm", { mode: "number" }),
+  ultimoEnvioEm: bigint("ultimoEnvioEm", { mode: "number" }).notNull(),
+  enviosNaJanela: int("enviosNaJanela").default(1).notNull(),
+  janelaEnvioEm: bigint("janelaEnvioEm", { mode: "number" }).notNull(),
+  criadoEm: timestamp("criadoEm").defaultNow().notNull(),
+}, (table) => ({
+  expiraIdx: index("externo_senha_token_expira_idx").on(table.expiraEm),
+}));
+
+export type ExternoSenhaTokenRow = typeof externoSenhaToken.$inferSelect;
+
+/**
+ * Medidor das campanhas de divulgação (nov/2026): cada linha é um APARELHO que chegou a uma etapa
+ * do funil — abriu a página pelo link/QR da campanha (`leitura`) ou pediu o código do primeiro
+ * acesso (`pedido_codigo`). "Criou conta" não mora aqui: sai de `externo_conta.origem`.
+ *
+ * `visitante` é um identificador anônimo sorteado no navegador; a UNIQUE faz cada aparelho contar
+ * uma vez por etapa. Sem CNPJ, e-mail ou IP (shared/portalClienteCampanha.ts).
+ */
+export const externoCampanhaEvento = mysqlTable("externo_campanha_evento", {
+  id: int("id").autoincrement().primaryKey(),
+  origem: varchar("origem", { length: 20 }).notNull(),
+  etapa: mysqlEnum("etapa", ["leitura", "pedido_codigo"]).notNull(),
+  visitante: varchar("visitante", { length: 32 }).notNull(),
+  /** Epoch-ms do PRIMEIRO registro desta etapa por este aparelho. */
+  criadoEm: bigint("criadoEm", { mode: "number" }).notNull(),
+}, (table) => ({
+  unico: uniqueIndex("externo_campanha_evento_unico").on(table.origem, table.etapa, table.visitante),
+  porData: index("externo_campanha_evento_data_idx").on(table.origem, table.etapa, table.criadoEm),
+}));
 
 export const superestoqueRegionEnum = mysqlEnum("superestoqueRegion", ["SC", "RS"]);
 export const superestoqueTipoProdutoEnum = mysqlEnum("tipoProduto", ["medicamento", "nao_medicamento"]);
@@ -173,9 +430,9 @@ export const historicoVendas = mysqlTable("superestocados_historico_vendas", {
 /* ─────────────────────────────── Rupturas ───────────────────────────────────
  * Painel de rupturas (Gestão de Negócios). Alimentado pelo sync da API OpenDesk
  * (dia_estoque_sc/rs). Tabelas criadas via server/scripts/rupturas/apply-schema.mjs.
- *   - rupturas_produtos     → itens EM RUPTURA (zerado OU < 7 dias), por região.
- *   - rupturas_marca_resumo → agregado por marca/região (denominador da % de ruptura).
- *   - rupturas_compradores  → vínculo editável fornecedor → comprador responsável.
+ * - rupturas_produtos     → itens EM RUPTURA (zerado OU < 7 dias), por região.
+ * - rupturas_marca_resumo → agregado por marca/região (denominador da % de ruptura).
+ * - rupturas_compradores  → vínculo editável fornecedor → comprador responsável.
  */
 export const rupturasProdutos = mysqlTable("rupturas_produtos", {
   id: int("id").autoincrement().primaryKey(),
@@ -226,8 +483,8 @@ export type RupturaComprador = typeof rupturasCompradores.$inferSelect;
 /* ─────────────────────────────── Monitor TV ─────────────────────────────────
  * Playlists do player /monitor (rotação de painéis modo TV). Tabelas criadas via
  * server/scripts/monitor/apply-schema.mjs.
- *   - monitor_playlists       → playlist nomeada (slug único, aberta pela URL).
- *   - monitor_playlist_itens  → itens ordenados (painel, modo de região, top, tempo).
+ * - monitor_playlists       → playlist nomeada (slug único, aberta pela URL).
+ * - monitor_playlist_itens  → itens ordenados (painel, modo de região, top, tempo).
  * panelKey é VARCHAR (não ENUM): painel novo do backlog não exige ALTER TABLE — a
  * validação vem de shared/monitorTv.ts.
  */
@@ -264,9 +521,9 @@ export type MonitorPlaylistItemRow = typeof monitorPlaylistItens.$inferSelect;
  * Superestocados, Validades Curtas…). Chave da marca = nome do Fornecedor como vem da
  * base `dia_estoque` (razão social; fantasia no fallback). Cada marca em UM só comprador
  * (UNIQUE). Tabelas criadas via server/scripts/compradores/apply-schema.mjs.
- *   - gn_compradores       → comprador (entidade).
- *   - gn_comprador_marcas  → vínculo marca→comprador (UNIQUE por marca).
- *   - gn_marcas            → catálogo de marcas da base (para o dropdown de atribuição).
+ * - gn_compradores       → comprador (entidade).
+ * - gn_comprador_marcas  → vínculo marca→comprador (UNIQUE por marca).
+ * - gn_marcas            → catálogo de marcas da base (para o dropdown de atribuição).
  */
 export const gnCompradores = mysqlTable("gn_compradores", {
   id: int("id").autoincrement().primaryKey(),
@@ -340,14 +597,15 @@ export type SuperestoqueRegion = "SC" | "RS";
 export type SuperestoqueTipoProduto = "medicamento" | "nao_medicamento";
 
 /* ─────────────────────────────────────────────────────────────────────────────
- * Pescador — painel comercial Clamed SC
+ * Pescador — painel comercial Alfa SC
  * Estrutura derivada das 3 consultas SQL do protótipo:
- *   consulta_1 → pescadorTriagem (1 linha por produto × política)
- *   consulta_2 → pescadorPedidos + pescadorPedidosItens (cabeçalho × itens)
- *   consulta_3 → pescadorHistorico (preço praticado por item × lote)
+ * consulta_1 → pescadorTriagem (1 linha por produto × política)
+ * consulta_2 → pescadorPedidos + pescadorPedidosItens (cabeçalho × itens)
+ * consulta_3 → pescadorHistorico (preço praticado por item × lote)
  *
- * Hoje os dados são populados via seed (server/scripts/pescador-seed/seed.mjs)
- * a partir do data.js do protótipo. No futuro, virão da API real.
+ * Triagem e Pedidos vêm da API do ERP (`server/pescadorApiSync.ts` / `pescadorPedidosSync.ts`).
+ * O Histórico ainda não tem consulta: a tabela fica vazia até ela existir (o seed do protótipo
+ * saiu em out/2026). Tabelas base criadas por `server/scripts/pescador/apply-schema.mjs`.
  * ────────────────────────────────────────────────────────────────────────── */
 
 export const pescadorMeta = mysqlTable("pescador_meta", {
@@ -360,15 +618,19 @@ export const pescadorMeta = mysqlTable("pescador_meta", {
   totalPedidos: int("totalPedidos").notNull().default(0),
   totalHistorico: int("totalHistorico").notNull().default(0),
   fonte: varchar("fonte", { length: 32 }).notNull().default("seed"),
-  /** Premissas da MC usadas na última carga (parâmetros enviados à consulta pescador_3). */
+  /** Premissas da MC usadas na última carga (parâmetros enviados à consulta pescador_triagem). */
   mcEmpresa: varchar("mcEmpresa", { length: 32 }),
   mcRegiaoTributaria: varchar("mcRegiaoTributaria", { length: 16 }),
   /** var* como FRAÇÃO (ex.: 0.04 = 4%). */
   mcVarFrete: double("mcVarFrete"),
   mcVarPerdasVencidos: double("mcVarPerdasVencidos"),
   mcVarContratos: double("mcVarContratos"),
+  /** Comissão da carga (fração). NULL = cada produto com a comissão da própria tabela. */
+  mcVarComissao: double("mcVarComissao"),
   mcVarInvestEmp: double("mcVarInvestEmp"),
   mcVarAssociativismo: double("mcVarAssociativismo"),
+  /** De qual política é a Triagem desta carga (`assinaturaPoliticas`). NULL = antes de out/2026. */
+  idPolCom: varchar("idPolCom", { length: 255 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -399,7 +661,7 @@ export const pescadorTriagem = mysqlTable("pescador_triagem", {
   markup: double("markup"),
   /** Valor da última compra com IPI (API 9; na 15 é derivado de preço/markup). */
   valorUltimaCompraIpi: double("valorUltimaCompraIpi"),
-  /** MC (Margem de Contribuição) — API "pescador_3"/15. */
+  /** MC (Margem de Contribuição) — API "pescador_triagem"/15. */
   mc: double("mc"),
   /** MC em % do preço líquido (API "Perc_MC" × 100). */
   percMc: double("percMc"),
@@ -477,6 +739,11 @@ export const pescadorTriagem = mysqlTable("pescador_triagem", {
 
 export const pescadorPedidos = mysqlTable("pescador_pedidos", {
   id: int("id").autoincrement().primaryKey(),
+  /**
+   * Rede dona do pedido (set/2026: só "ALFA"). A carga regrava os dias POR REDE — sem esta
+   * marca, regravar a quarta da ALFA apagaria a quarta de outra rede na mesma tabela.
+   */
+  rede: varchar("rede", { length: 32 }).notNull().default("ALFA"),
   dataPedido: date("dataPedido", { mode: "string" }),
   numeroPedidoVenda: varchar("numeroPedidoVenda", { length: 64 }).notNull(),
   codigoPedidoCliente: varchar("codigoPedidoCliente", { length: 64 }),
@@ -493,6 +760,7 @@ export const pescadorPedidos = mysqlTable("pescador_pedidos", {
   pedidoNaturalUnique: uniqueIndex("pescador_pedidos_unique").on(table.cnpjCliente, table.codigoPedidoCliente, table.numeroDesdobramento),
   dataPedidoIdx: index("pescador_pedidos_data_idx").on(table.dataPedido),
   cnpjIdx: index("pescador_pedidos_cnpj_idx").on(table.cnpjCliente),
+  redeDataIdx: index("pescador_pedidos_rede_data_idx").on(table.rede, table.dataPedido),
 }));
 
 export const pescadorPedidosItens = mysqlTable("pescador_pedidos_itens", {
@@ -503,13 +771,17 @@ export const pescadorPedidosItens = mysqlTable("pescador_pedidos_itens", {
   descricao: varchar("descricao", { length: 255 }),
   fabricante: varchar("fabricante", { length: 128 }),
   politica: varchar("politica", { length: 96 }),
+  idPolCom: int("idPolCom"),
   qtdSolicitada: int("qtdSolicitada").default(0),
   qtdAtendida: int("qtdAtendida").default(0),
   statusAtendimento: varchar("statusAtendimento", { length: 32 }),
   motivoRejeicaoItem: varchar("motivoRejeicaoItem", { length: 255 }),
   precoUnitarioPedido: double("precoUnitarioPedido"),
   descontoPedidoPerc: double("descontoPedidoPerc"),
+  /** Solicitado × preço líquido. */
   valorTotalItemPedido: double("valorTotalItemPedido"),
+  /** Atendido × preço líquido — mesma base do solicitado (set/2026). */
+  valorAtendidoItem: double("valorAtendidoItem"),
   numeroNota: varchar("numeroNota", { length: 64 }),
   dataNota: date("dataNota", { mode: "string" }),
   qtdFaturada: int("qtdFaturada").default(0),
@@ -523,34 +795,86 @@ export const pescadorPedidosItens = mysqlTable("pescador_pedidos_itens", {
   motivoIdx: index("pescador_pedidos_itens_motivo_idx").on(table.motivoRejeicaoItem),
 }));
 
+/**
+ * Controle da carga dos pedidos: um registro por rede × DIA carregado (set/2026). É o que diz à
+ * próxima carga quais dias da janela faltam — e precisa ser por dia, não "existe pedido gravado":
+ * um dia carregado sem nenhum pedido (feriado) seria rebuscado para sempre. Regras em
+ * `shared/pescadorPedidosCarga.ts`.
+ */
+export const pescadorPedidosDia = mysqlTable("pescador_pedidos_dia", {
+  id: int("id").autoincrement().primaryKey(),
+  rede: varchar("rede", { length: 32 }).notNull(),
+  dia: date("dia", { mode: "string" }).notNull(),
+  pedidos: int("pedidos").notNull().default(0),
+  itens: int("itens").notNull().default(0),
+  carregadoEm: timestamp("carregadoEm").notNull(),
+  /**
+   * Com quais políticas o dia foi carregado (`assinaturaPoliticas`). Dia carregado com OUTRA lista
+   * conta como não carregado: incluir uma política recarrega a janela inteira, sem apagar o controle
+   * à mão. NULL = carregado antes de out/2026, sem a marca.
+   */
+  politicas: varchar("politicas", { length: 255 }),
+}, (table) => ({
+  redeDiaUnique: uniqueIndex("pescador_pedidos_dia_unique").on(table.rede, table.dia),
+}));
+
 export const pescadorHistorico = mysqlTable("pescador_historico", {
   id: int("id").autoincrement().primaryKey(),
+  /** Rede da carga (hoje só ALFA) — a carga regrava os dias por rede, como os Pedidos. */
+  rede: varchar("rede", { length: 32 }).default("ALFA").notNull(),
   estabelecimento: varchar("estabelecimento", { length: 16 }).notNull(),
   numeroNota: varchar("numeroNota", { length: 64 }).notNull(),
   serieNota: varchar("serieNota", { length: 16 }),
   dataEmissao: date("dataEmissao", { mode: "string" }).notNull(),
   layoutOrigem: varchar("layoutOrigem", { length: 64 }),
   pedidoVenda: varchar("pedidoVenda", { length: 64 }),
+  cnpjCliente: varchar("cnpjCliente", { length: 14 }),
+  codigoPedidoCliente: varchar("codigoPedidoCliente", { length: 64 }),
   seqItem: int("seqItem").notNull(),
   codInterno: varchar("codInterno", { length: 32 }).notNull(),
   ean: varchar("ean", { length: 32 }),
   descricao: varchar("descricao", { length: 255 }),
   fabricante: varchar("fabricante", { length: 128 }),
+  politica: varchar("politica", { length: 96 }),
+  idPolCom: int("idPolCom"),
   codLote: varchar("codLote", { length: 64 }),
+  loteVencimento: date("loteVencimento", { mode: "string" }),
   qtdFaturada: int("qtdFaturada").default(0),
+  /** Preço unitário da nota ANTES do desconto (`Prc_Unitario`). */
+  precoBruto: double("precoBruto"),
+  /** Preço praticado: o líquido que a nota gravou ÷ quantidade, sem ST. */
   precoLiquido: double("precoLiquido"),
   valorStUnitario: double("valorStUnitario"),
   precoFinal: double("precoFinal"),
   descontoPerc: double("descontoPerc"),
   valorTotalItem: double("valorTotalItem"),
+  /** Política gravada na nota no dia da venda — a referência da comparação. */
+  precoPoliticaVenda: double("precoPoliticaVenda"),
+  descontoPoliticaPerc: double("descontoPoliticaPerc"),
+  /** Política de hoje (contexto: mostra quando ela mudou depois da venda). */
+  precoPoliticaHoje: double("precoPoliticaHoje"),
   embalagem: varchar("embalagem", { length: 32 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
-  notaSeqUnique: uniqueIndex("pescador_historico_unique").on(table.numeroNota, table.serieNota, table.seqItem),
+  notaSeqUnique: uniqueIndex("pescador_historico_nota_unique").on(table.estabelecimento, table.numeroNota, table.serieNota, table.seqItem),
   dataEmissaoIdx: index("pescador_historico_data_idx").on(table.dataEmissao),
+  redeDataIdx: index("pescador_historico_rede_data_idx").on(table.rede, table.dataEmissao),
   codInternoIdx: index("pescador_historico_cod_interno_idx").on(table.codInterno),
   codLoteIdx: index("pescador_historico_lote_idx").on(table.codLote),
+}));
+
+/** Controle da carga do Histórico: quais dias de cada rede já foram carregados (como o dos Pedidos). */
+export const pescadorHistoricoDia = mysqlTable("pescador_historico_dia", {
+  id: int("id").autoincrement().primaryKey(),
+  rede: varchar("rede", { length: 32 }).notNull(),
+  dia: date("dia", { mode: "string" }).notNull(),
+  itens: int("itens").default(0).notNull(),
+  carregadoEm: timestamp("carregadoEm").notNull(),
+  /** Com quais políticas o dia foi carregado — mesma regra do controle dos Pedidos. */
+  politicas: varchar("politicas", { length: 255 }),
+}, (table) => ({
+  redeDiaUnique: uniqueIndex("pescador_historico_dia_unique").on(table.rede, table.dia),
 }));
 
 export type PescadorTriagem = typeof pescadorTriagem.$inferSelect;
@@ -627,7 +951,21 @@ export const tickets = mysqlTable("suporte_chamados", {
   order: int("order").default(0).notNull(),
   createdAt: bigint("createdAt", { mode: "number" }).notNull(), // Unix timestamp in milliseconds
   updatedAt: bigint("updatedAt", { mode: "number" }).notNull(),
-});
+  /**
+   * Marcos de atendimento (set/2026) — base dos indicadores. `updatedAt` muda a cada edição e
+   * não mede nada; estes são estampados na transição de status por `marcosDaTransicao`
+   * (`shared/suporteIndicadores.ts`), no ponto único `updateTicket`.
+   */
+  /** 1ª saída de "Novos" — a fila de entrada. Gravado uma vez. */
+  firstResponseAt: bigint("firstResponseAt", { mode: "number" }),
+  /** Entrada em status resolvido. Reabrir limpa, para valer a resolução que ficou. */
+  resolvedAt: bigint("resolvedAt", { mode: "number" }),
+}, (table) => ({
+  /* Os indicadores filtram por janela de tempo sobre estas três colunas. */
+  createdAtIdx: index("suporte_chamados_created_idx").on(table.createdAt),
+  resolvedAtIdx: index("suporte_chamados_resolved_idx").on(table.resolvedAt),
+  assignedIdx: index("suporte_chamados_assigned_idx").on(table.assignedToId, table.status),
+}));
 
 export type Ticket = typeof tickets.$inferSelect;
 export type InsertTicket = typeof tickets.$inferInsert;
@@ -653,7 +991,8 @@ export type InsertComment = typeof comments.$inferInsert;
 export const activities = mysqlTable("suporte_atividades", {
   id: int("id").autoincrement().primaryKey(),
   ticketId: int("ticketId").notNull(),
-  type: mysqlEnum("type", ["status_change", "priority_change", "assignment", "comment", "created", "sector_change"]).notNull(),
+  /* `category_change` (nov/2026) entra pelo `server/scripts/suporte/apply-schema.mjs`. */
+  type: mysqlEnum("type", ["status_change", "priority_change", "assignment", "comment", "created", "sector_change", "category_change"]).notNull(),
   authorId: int("authorId").notNull(),
   authorName: varchar("authorName", { length: 255 }).notNull(),
   oldValue: varchar("oldValue", { length: 255 }),
@@ -671,6 +1010,13 @@ export type InsertActivity = typeof activities.$inferInsert;
 export const attachments = mysqlTable("suporte_anexos", {
   id: int("id").autoincrement().primaryKey(),
   ticketId: int("ticketId").notNull(),
+  /**
+   * Comentário a que o anexo pertence — **NULL = anexo do chamado** (a lista da direita, como
+   * sempre foi). É o que permite a imagem aparecer DENTRO do comentário que fala dela: sem esta
+   * coluna, um print colado numa resposta cairia na pilha geral do chamado e perderia justamente
+   * o contexto que faz ele valer a pena.
+   */
+  commentId: int("commentId"),
   fileName: varchar("fileName", { length: 255 }).notNull(),
   fileUrl: text("fileUrl").notNull(),
   fileKey: varchar("fileKey", { length: 512 }).notNull(),
@@ -700,6 +1046,32 @@ export const announcements = mysqlTable("sys_comunicados", {
 
 export type Announcement = typeof announcements.$inferSelect;
 export type InsertAnnouncement = typeof announcements.$inferInsert;
+
+/**
+ * Quem já ABRIU cada comunicado.
+ *
+ * É o que faz o aviso pulsar até o primeiro clique e parar depois (set/2026). Mora no banco, e não
+ * no `localStorage` como as preferências visuais do portal, por um motivo concreto: ler no
+ * computador e o mesmo aviso voltar a piscar no celular é exatamente o incômodo que a
+ * funcionalidade existe para remover. A UNIQUE é o que torna "marcar como lido" idempotente —
+ * clicar dez vezes no mesmo aviso não gera dez linhas.
+ *
+ * A linha some junto com o comunicado (a limpeza é do `announcements.delete`).
+ */
+export const announcementReads = mysqlTable("sys_comunicados_leitura", {
+  id: int("id").autoincrement().primaryKey(),
+  announcementId: int("announcementId").notNull(),
+  userId: int("userId").notNull(),
+  readAt: bigint("readAt", { mode: "number" }).notNull(),
+}, (table) => ({
+  comunicadoUsuarioUnique: uniqueIndex("sys_comunicados_leitura_unique").on(
+    table.announcementId,
+    table.userId,
+  ),
+  usuarioIdx: index("sys_comunicados_leitura_usuario_idx").on(table.userId),
+}));
+
+export type AnnouncementRead = typeof announcementReads.$inferSelect;
 
 /**
  * Projects table for project management
@@ -966,6 +1338,24 @@ export type Backup = typeof backups.$inferSelect;
 export type InsertBackup = typeof backups.$inferInsert;
 
 /**
+ * Estado do backup REMOTO (R2) — uma linha só, `id = 1`. Ver docs/backup-remoto.md.
+ * (`sys_backups`, acima, é o registro dos backups JSON aposentados em set/2026 — histórico.)
+ */
+export const sysBackupRemoto = mysqlTable("sys_backup_remoto", {
+  id: int("id").primaryKey(),
+  ultimaExecucaoEm: bigint("ultimaExecucaoEm", { mode: "number" }),
+  ultimoSucessoEm: bigint("ultimoSucessoEm", { mode: "number" }),
+  ultimaCopia: varchar("ultimaCopia", { length: 64 }),
+  ultimaCopiaBytes: bigint("ultimaCopiaBytes", { mode: "number" }),
+  totalCopias: int("totalCopias").default(0).notNull(),
+  usoBytes: bigint("usoBytes", { mode: "number" }).default(0).notNull(),
+  /** Maior faixa de uso (70/90) já avisada — o aviso sai ao SUBIR de faixa, não todo dia. */
+  faixaAvisada: int("faixaAvisada").default(0).notNull(),
+  atrasoAvisadoEm: bigint("atrasoAvisadoEm", { mode: "number" }),
+  ultimoErro: text("ultimoErro"),
+});
+
+/**
  * Purchasing Tasks table for Kanban board
  */
 export const purchasingTasks = mysqlTable("tarefas_compras", {
@@ -1071,6 +1461,16 @@ export const chatConversations = mysqlTable("chat_conversas", {
   status: mysqlEnum("status", ["active", "waiting", "resolved", "closed"]).default("active").notNull(),
   /** Last message timestamp for ordering */
   lastMessageAt: bigint("lastMessageAt", { mode: "number" }),
+  /**
+   * Conversa **marcada para ficar salva** — não expira enquanto estiver assim.
+   * As regras de prazo estão em `shared/chatRetencao.ts`; aqui é só o estado.
+   */
+  fixada: boolean("fixada").default(false).notNull(),
+  /**
+   * Quando a conversa deixou de ser fixada. Arma o prazo curto (1 dia) da desmarcação; `null` =
+   * nunca foi desmarcada, vale o prazo comum de 3 dias a partir da última mensagem.
+   */
+  desmarcadaEm: bigint("desmarcadaEm", { mode: "number" }),
   createdById: int("createdById").notNull(),
   createdByName: varchar("createdByName", { length: 255 }).notNull(),
   createdAt: bigint("createdAt", { mode: "number" }).notNull(),
@@ -1079,6 +1479,8 @@ export const chatConversations = mysqlTable("chat_conversas", {
   ticketIdx: index("chat_ticket_idx").on(table.ticketId),
   statusIdx: index("chat_status_idx").on(table.status),
   lastMessageIdx: index("chat_last_message_idx").on(table.lastMessageAt),
+  /* O job de retenção varre por estas duas: sem índice, ele faria full scan a cada hora. */
+  retencaoIdx: index("chat_retencao_idx").on(table.fixada, table.lastMessageAt),
 }));
 
 export type ChatConversation = typeof chatConversations.$inferSelect;
@@ -1197,7 +1599,10 @@ export const chatQueue = mysqlTable("chat_fila", {
   /** Initial message/reason for contact */
   initialMessage: text("initialMessage"),
   /** Priority (VIP users, urgent tickets, etc) */
-  priority: mysqlEnum("priority", ["normal", "high", "urgent"]).default("normal").notNull(),
+  /* A coluna `priority` EXISTE no banco (com default "normal") e saiu daqui de propósito em
+     set/2026: o conceito de prioridade na fila foi removido — quem prioriza é o atendente, olhando
+     a fila em ordem de chegada. Não é declarada porque nada a lê nem a escreve; não é dropada
+     porque `DROP COLUMN` é irreversível e o default a mantém inofensiva. */
   /** When user entered the queue */
   enteredAt: bigint("enteredAt", { mode: "number" }).notNull(),
   /** When operator accepted */
@@ -1731,6 +2136,18 @@ export const inventarioMapaEquipamentos = mysqlTable("inventario_mapa_equipament
   responsavel: varchar("responsavel", { length: 255 }),
   departamento: varchar("departamento", { length: 255 }),
   status: mysqlEnum("status", ["Online", "Offline", "Alerta", "Manutencao"]).default("Offline").notNull(),
+  // Bloco "ficha técnica" (hardware) — o que o coletor do pendrive lê da máquina e, até set/2026,
+  // era descartado na importação por não haver onde guardar. Colunas, e não JSON: são campos fixos
+  // que a exportação lista e que um dia se vai querer filtrar/ordenar.
+  fabricante: varchar("fabricante", { length: 120 }),
+  modelo: varchar("modelo", { length: 160 }),
+  serial: varchar("serial", { length: 120 }),
+  processador: varchar("processador", { length: 160 }),
+  memoriaGB: int("memoriaGB"),
+  disco: varchar("disco", { length: 120 }),
+  ipv4: varchar("ipv4", { length: 45 }),
+  /** Carimbo da última coleta do pendrive; NULL = ficha preenchida à mão (ou nunca coletada). */
+  coletadoEm: bigint("coletadoEm", { mode: "number" }),
   // Lista de periféricos: [{ id, tipo, descricao, patrimonio }]
   perifericos: json("perifericos").$defaultFn(() => []),
   createdAt: bigint("createdAt", { mode: "number" }).notNull(),
@@ -2085,8 +2502,11 @@ export const contratosRepasse = mysqlTable("repasses_contratos", {
   cnpj: varchar("cnpj", { length: 32 }).notNull(),
   estado: mysqlEnum("estado", ["SC", "RS"]).notNull(),
   grupo: mysqlEnum("grupo", ["Associativismo", "Farmácias"]).notNull(),
-  /** Status pode ser auto-derivado da vigência ou setado manualmente */
-  status: mysqlEnum("status", ["Vigente", "Vencido"]).default("Vigente").notNull(),
+  /*
+    Sem `status` (set/2026): a situação é DERIVADA da vigência (`situacaoDoContrato` em
+    shared/repasses.ts). A coluna ainda existe no banco, sem uso, e sai num deploy posterior — ver
+    server/scripts/repasses/apply-schema.mjs.
+  */
   /** Gatilho mensal acordado (R$) */
   gatilhoMensal: decimal("gatilhoMensal", { precision: 14, scale: 2 }).notNull(),
   vigenciaInicio: date("vigenciaInicio", { mode: "string" }).notNull(),
@@ -2095,8 +2515,17 @@ export const contratosRepasse = mysqlTable("repasses_contratos", {
   observacoes: text("observacoes"),
   /** Anexos do PDF original / aditivos */
   pdfFileName: varchar("pdfFileName", { length: 512 }),
+  /** Chave do PDF no storage — só o servidor a vê; o arquivo sai por `/api/repasses/:id/pdf`. */
   pdfFileKey: varchar("pdfFileKey", { length: 512 }),
-  pdfFileUrl: text("pdfFileUrl"),
+  /** Pedido de exclusão de quem não é admin (NULL = sem pedido). O contrato sai do painel. */
+  exclusaoSolicitadaEm: bigint("exclusaoSolicitadaEm", { mode: "number" }),
+  exclusaoSolicitadaPorId: int("exclusaoSolicitadaPorId"),
+  exclusaoSolicitadaPorNome: varchar("exclusaoSolicitadaPorNome", { length: 255 }),
+  exclusaoMotivo: text("exclusaoMotivo"),
+  /** Excluído pelo admin: fica só o registro + histórico (PDF, taxas e filiais saem). */
+  excluidoEm: bigint("excluidoEm", { mode: "number" }),
+  excluidoPorId: int("excluidoPorId"),
+  excluidoPorNome: varchar("excluidoPorNome", { length: 255 }),
   /** Auditoria mínima */
   createdById: int("createdById"),
   createdByName: varchar("createdByName", { length: 255 }),
@@ -2107,9 +2536,10 @@ export const contratosRepasse = mysqlTable("repasses_contratos", {
 }, (table) => [
   index("contratos_repasse_estado_idx").on(table.estado),
   index("contratos_repasse_grupo_idx").on(table.grupo),
-  index("contratos_repasse_status_idx").on(table.status),
   index("contratos_repasse_cnpj_idx").on(table.cnpj),
   index("contratos_repasse_parceiro_idx").on(table.parceiro),
+  index("repasses_contratos_excluido_idx").on(table.excluidoEm),
+  index("repasses_contratos_vigencia_fim_idx").on(table.vigenciaFim),
 ]);
 
 /**
@@ -2152,7 +2582,16 @@ export const contratosRepasseLog = mysqlTable("repasses_log", {
     .notNull()
     .references(() => contratosRepasse.id, { onDelete: "cascade" }),
   /** Tipo da ação realizada */
-  acao: mysqlEnum("acao", ["criacao", "atualizacao", "edicao"]).notNull(),
+  acao: mysqlEnum("acao", [
+    "criacao",
+    "edicao",
+    "atualizacao",
+    "exclusao_solicitada",
+    "exclusao_recusada",
+    "exclusao",
+    "regras",
+    "apuracao",
+  ]).notNull(),
   /** Motivo informado pelo usuário */
   motivo: text("motivo"),
   /** Dados anteriores (snapshot JSON para auditoria) */
@@ -2164,6 +2603,66 @@ export const contratosRepasseLog = mysqlTable("repasses_log", {
 }, (table) => [
   index("contratos_repasse_log_contrato_idx").on(table.contratoId),
   index("contratos_repasse_log_acao_idx").on(table.acao),
+]);
+
+/**
+ * PDF enviado e ainda não ligado a contrato. Salvar o contrato consome a linha (e só aceita chave
+ * que esteja aqui); o job `repasses-pdfs-orfaos` apaga do storage o que sobrou por mais de 24h.
+ */
+export const repassesUploadPendente = mysqlTable("repasses_upload_pendente", {
+  pdfFileKey: varchar("pdfFileKey", { length: 255 }).primaryKey(),
+  userId: int("userId"),
+  createdAt: bigint("createdAt", { mode: "number" }).notNull(),
+}, (table) => [
+  index("repasses_upload_pendente_created_idx").on(table.createdAt),
+]);
+
+/**
+ * Regras ESTRUTURADAS do contrato (nov/2026): um documento por contrato, no formato de
+ * `regrasDocumentoSchema` (shared/repassesRegras.ts). Ver docs/repasses-regras-contratos.md.
+ */
+export const repassesRegras = mysqlTable("repasses_regras", {
+  contratoId: int("contratoId")
+    .primaryKey()
+    .references(() => contratosRepasse.id, { onDelete: "cascade" }),
+  documento: json("documento").notNull(),
+  /** A transcrição já foi conferida contra o PDF por alguém do Trade? */
+  revisao: mysqlEnum("revisao", ["a_revisar", "conferida"]).notNull().default("a_revisar"),
+  conferidaPorId: int("conferidaPorId"),
+  conferidaPorNome: varchar("conferidaPorNome", { length: 255 }),
+  conferidaEm: bigint("conferidaEm", { mode: "number" }),
+  atualizadoPorId: int("atualizadoPorId"),
+  atualizadoPorNome: varchar("atualizadoPorNome", { length: 255 }),
+  atualizadoEm: bigint("atualizadoEm", { mode: "number" }).notNull(),
+}, (table) => [
+  index("repasses_regras_revisao_idx").on(table.revisao),
+]);
+
+/**
+ * Apuração do repasse (nov/2026): uma linha por "Apurar"; a mais recente do período vale. `dados`
+ * guarda a memória inteira e a foto da regra (`ApuracaoGravada` em shared/repassesApuracao.ts).
+ */
+export const repassesApuracao = mysqlTable("repasses_apuracao", {
+  id: int("id").autoincrement().primaryKey(),
+  contratoId: int("contratoId")
+    .notNull()
+    .references(() => contratosRepasse.id, { onDelete: "cascade" }),
+  periodoInicio: date("periodoInicio", { mode: "string" }).notNull(),
+  periodoFim: date("periodoFim", { mode: "string" }).notNull(),
+  meta: decimal("meta", { precision: 14, scale: 2 }).notNull(),
+  total: decimal("total", { precision: 14, scale: 2 }).notNull(),
+  status: mysqlEnum("status", ["devido", "zero", "suspenso"]).notNull(),
+  ambiguos: int("ambiguos").notNull().default(0),
+  dados: json("dados").notNull(),
+  apuradoPorId: int("apuradoPorId"),
+  apuradoPorNome: varchar("apuradoPorNome", { length: 255 }),
+  apuradoEm: bigint("apuradoEm", { mode: "number" }).notNull(),
+  fechadaEm: bigint("fechadaEm", { mode: "number" }),
+  fechadaPorId: int("fechadaPorId"),
+  fechadaPorNome: varchar("fechadaPorNome", { length: 255 }),
+}, (table) => [
+  index("repasses_apuracao_periodo_idx").on(table.contratoId, table.periodoInicio, table.apuradoEm),
+  index("repasses_apuracao_inicio_idx").on(table.periodoInicio),
 ]);
 
 export type ContratoRepasse = typeof contratosRepasse.$inferSelect;
@@ -2294,7 +2793,7 @@ export const parcialEstado = mysqlTable("parcial_estado", {
   cron: varchar("cron", { length: 64 }).default("0 7-19 * * 1-5").notNull(),
   horaInicio: int("horaInicio").default(7).notNull(),
   horaFim: int("horaFim").default(19).notNull(),
-  /** Médias de referência por gerente: { "GV KA MICHEL": 133025.08, ... } */
+  /** Médias de referência por gerente: { "GV KEY ACCOUNT": 130000.00, ... } */
   medias: json("medias").$type<Record<string, number>>(),
   /** Horários fixos de envio (horas, 0-23) nos dias úteis que não são o último do mês. */
   horariosPadrao: json("horariosPadrao").$type<number[]>(),
@@ -2371,13 +2870,13 @@ export const parcialEnvios = mysqlTable("parcial_envios", {
   /** Nomes exatos dos gerentes no ERP (usados no WHERE e na ORDEM da imagem). */
   gerentes: json("gerentes").$type<string[]>().notNull(),
   /** @deprecated Denylist antiga. Substituída por `gerentesVisiveis` (allowlist).
-   *  Mantida no banco para rollback/histórico; não é mais lida pelo bot/portal. */
+   * Mantida no banco para rollback/histórico; não é mais lida pelo bot/portal. */
   gerentesOcultos: json("gerentesOcultos").$type<string[]>(),
   /** Gerências VISÍVEIS no painel completo (allowlist). Só as marcadas aparecem;
-   *  gerência nova entra DESMARCADA (não aparece sozinha). NULL = legado (mostra todas). */
+   * gerência nova entra DESMARCADA (não aparece sozinha). NULL = legado (mostra todas). */
   gerentesVisiveis: json("gerentesVisiveis").$type<string[]>(),
   /** Base da Média diária de Venda: true = soma TODOS os vendedores da área (padrão,
-   *  recorte lista todos); false = só os RCAs com pedido no momento da consulta. */
+   * recorte lista todos); false = só os RCAs com pedido no momento da consulta. */
   mediaBaseTodos: boolean("mediaBaseTodos").default(true).notNull(),
   /** RCAs ocultos no recorte por área (denylist). Vazio/NULL = todos visíveis. */
   rcasOcultos: json("rcasOcultos").$type<string[]>(),
@@ -2537,6 +3036,8 @@ export type InsertValidadesCurtasItem = typeof validadesCurtasItens.$inferInsert
 export const monarqConfig = mysqlTable("monarq_config", {
   id: int("id").autoincrement().primaryKey(),
   nome: varchar("nome", { length: 160 }).notNull(),
+  /** Texto livre de quem cadastra (ex.: a que layout pertence). Só informativo — nenhuma regra lê. */
+  observacoes: text("observacoes"),
   caminho: varchar("caminho", { length: 512 }).notNull(),
   /** 'pedidos' (máquina de estados .ped→._RM) | 'geracao' (presença/deadline, Fase 4). */
   tipoMonitoramento: varchar("tipoMonitoramento", { length: 16 }).default("pedidos").notNull(),
@@ -2545,9 +3046,9 @@ export const monarqConfig = mysqlTable("monarq_config", {
   /** Extensão que significa "lido pelo ERP" (ex.: '._rm'). */
   extensaoLida: varchar("extensaoLida", { length: 32 }).default("._RM").notNull(),
   intervaloVarreduraSeg: int("intervaloVarreduraSeg").default(60).notNull(),
-  /** 🔴 min. sem virar lido após cair → atrasado + WhatsApp. */
+  /** min. sem virar lido após cair → atrasado + WhatsApp. */
   slaLeituraMin: int("slaLeituraMin").default(30).notNull(),
-  /** 🟡 min. sem cair pedido novo (dentro da janela) → amarelo (só visual). */
+  /** min. sem cair pedido novo (dentro da janela) → amarelo (só visual). */
   gapSemPedidoMin: int("gapSemPedidoMin").default(60).notNull(),
   /** Re-alerta a cada N min enquanto seguir atrasado. */
   realertaMin: int("realertaMin").default(30).notNull(),
@@ -2615,7 +3116,7 @@ export const monarqLista = mysqlTable("monarq_lista", {
   extensoes: json("extensoes").$type<string[]>().notNull(),
   /** Quantos arquivos da extensão devem ser gerados no dia (modo 'extensao'). */
   quantidadeEsperada: int("quantidadeEsperada").default(1).notNull(),
-  /** Horário limite (deadline) em hora:minuto de parede SP. Não gerada até lá → 🔴 + WhatsApp. */
+  /** Horário limite (deadline) em hora:minuto de parede SP. Não gerada até lá  + WhatsApp. */
   horaAlvo: int("horaAlvo").default(8).notNull(),
   minutoAlvo: int("minutoAlvo").default(0).notNull(),
   /** Re-alerta a cada N min enquanto seguir sem gerar. */
@@ -2848,6 +3349,57 @@ export const monarqHistoricoDia = mysqlTable("monarq_historico_dia", {
 }));
 export type MonarqHistoricoDia = typeof monarqHistoricoDia.$inferSelect;
 
+/**
+ * AVISO DE RECEBIMENTO de pedidos por layout (Pedidos por Layout): os layouts que cobre, o silêncio
+ * que fecha o lote e quem recebe (ids de `monarq_destino`). Um layout fica em UM aviso só.
+ */
+export const indicadoresPedidoAviso = mysqlTable("indicadores_pedido_aviso", {
+  id: int("id").autoincrement().primaryKey(),
+  nome: varchar("nome", { length: 120 }).notNull(),
+  ativo: boolean("ativo").default(true).notNull(),
+  silencioMin: int("silencioMin").default(3).notNull(),
+  layouts: json("layouts").$type<string[]>().notNull(),
+  destinoIds: json("destinoIds").$type<number[]>().notNull(),
+  /** Dias da semana em que o aviso manda mensagem (0 = dom … 6 = sáb). NULL = todos os dias. */
+  dias: json("dias").$type<number[] | null>(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/**
+ * RESUMO DO DIA do painel Pedidos por Layout (singleton, id = 1): uma imagem com TODOS os layouts do
+ * dia, na hora e nos dias marcados — independente dos avisos de recebimento. Sem linha = desligado.
+ */
+export const indicadoresPedidoResumo = mysqlTable("indicadores_pedido_resumo", {
+  id: int("id").primaryKey(),
+  ativo: boolean("ativo").default(false).notNull(),
+  hora: int("hora").default(20).notNull(),
+  dias: json("dias").$type<number[]>().notNull(),
+  destinoIds: json("destinoIds").$type<number[]>().notNull(),
+  /** Último dia (SP) em que o resumo saiu — garante uma vez por dia. */
+  ultimoDia: varchar("ultimoDia", { length: 10 }),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Estado do aviso de recebimento por LAYOUT: último total lido (base das chegadas) + lote aberto. */
+export const indicadoresPedidoAvisoLote = mysqlTable("indicadores_pedido_aviso_lote", {
+  layout: varchar("layout", { length: 120 }).primaryKey(),
+  vistoDia: varchar("vistoDia", { length: 10 }),
+  vistoQtdSC: int("vistoQtdSC").default(0).notNull(),
+  vistoQtdRS: int("vistoQtdRS").default(0).notNull(),
+  loteQtd: int("loteQtd").default(0).notNull(),
+  /** Quanto do lote aberto chegou em cada estado. */
+  loteQtdSC: int("loteQtdSC").default(0).notNull(),
+  loteQtdRS: int("loteQtdRS").default(0).notNull(),
+  loteInicioEm: timestamp("loteInicioEm"),
+  loteUltimoEm: timestamp("loteUltimoEm"),
+  /** Valores do dia por estado na última leitura (base do valor do próximo envio). */
+  vistoValores: json("vistoValores").$type<ValoresPorEstado>(),
+  /** Valores do dia por estado no início do lote aberto: o valor do envio é o atual menos este. */
+  loteBase: json("loteBase").$type<ValoresPorEstado>(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 /* ─── Alerta CFV (Pedidos por Layout) ─────────────────────────────────────────
  * Configuração do alerta global que avisa quando o layout CFV fica sem pedidos
  * por mais de X minutos. Singleton (1 row). Destinatários = IDs de usuários.
@@ -2880,6 +3432,91 @@ export const indicadoresAlertaCfvConfig = mysqlTable("indicadores_alerta_cfv_con
   criadoEm: timestamp("criadoEm").defaultNow().notNull(),
   atualizadoEm: timestamp("atualizadoEm").defaultNow().onUpdateNow().notNull(),
 });
+
+/** Avisos por WhatsApp dos Layouts Integração (consulta 1051). DDL em server/scripts/indicadores/apply-schema.mjs. */
+export const indicadoresLayoutAviso = mysqlTable("indicadores_layout_aviso", {
+  id: int("id").autoincrement().primaryKey(),
+  nome: varchar("nome", { length: 80 }).notNull(),
+  ativo: boolean("ativo").default(true).notNull(),
+  /** Chaves dos cards vigiados (`nome|pasta`, ver `shared/layoutsIntegracao.ts`). */
+  layoutChaves: json("layoutChaves").$type<string[]>().notNull(),
+  /** Minutos de atraso (além do próximo acionamento) a partir dos quais avisa. */
+  limiteMin: int("limiteMin").default(30).notNull(),
+  /** Repete enquanto o atraso durar? */
+  recorrente: boolean("recorrente").default(false).notNull(),
+  /** De quanto em quanto tempo repete (só quando recorrente). */
+  repetirMin: int("repetirMin").default(60).notNull(),
+  /** Destinos WhatsApp (`monarq_destino`). */
+  destinoIds: json("destinoIds").$type<number[]>().notNull(),
+  /** Dias da semana em que avisa (0 = dom … 6 = sáb). NULL = todos os dias. */
+  dias: json("dias").$type<number[] | null>(),
+  criadoPorId: int("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Cada atraso já avisado — (aviso, layout, próximo que não aconteceu). É o que impede repetir quem não é recorrente. */
+export const indicadoresLayoutAvisoEnvio = mysqlTable("indicadores_layout_aviso_envio", {
+  id: int("id").autoincrement().primaryKey(),
+  avisoId: int("avisoId").notNull(),
+  layoutChave: varchar("layoutChave", { length: 400 }).notNull(),
+  proximaEm: bigint("proximaEm", { mode: "number" }).notNull(),
+  primeiroEnvioEm: timestamp("primeiroEnvioEm").defaultNow().notNull(),
+  ultimoEnvioEm: timestamp("ultimoEnvioEm").defaultNow().notNull(),
+  envios: int("envios").default(1).notNull(),
+});
+
+/**
+ * Última exportação que o portal viu de cada layout (Layouts Integração): é dela que sai o atraso
+ * quando o operador zera a data no ERP para reenviar a lista. DDL em server/scripts/indicadores/apply-schema.mjs.
+ */
+export const indicadoresLayoutVisto = mysqlTable("indicadores_layout_visto", {
+  /** `nome|pasta` — a chave do card. */
+  chave: varchar("chave", { length: 400 }).primaryKey(),
+  ultimaEm: bigint("ultimaEm", { mode: "number" }).notNull(),
+  /** Intervalo agendado visto junto: o "zerar" do ERP apaga o intervalo, não a data. */
+  intervaloMin: int("intervaloMin"),
+  atualizadoEm: timestamp("atualizadoEm").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Arquivo apagado pelo FTP do IIS (linha `DELE … 250`), enviado pelo coletor. DDL em server/scripts/indicadores/apply-schema.mjs. */
+export const indicadoresFtpExclusao = mysqlTable("indicadores_ftp_exclusao", {
+  id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
+  /** Quando o cliente apagou (o log do IIS é em UTC). */
+  ocorridoEm: timestamp("ocorridoEm").notNull(),
+  /** Usuário do FTP, como no log (ex.: `erpDIST\catarinense`). */
+  usuario: varchar("usuario", { length: 120 }).notNull(),
+  /** Pasta como o FTP mostra, relativa ao usuário (ex.: `/catarinense/opendesk/pre`). */
+  pasta: varchar("pasta", { length: 400 }).notNull(),
+  arquivo: varchar("arquivo", { length: 255 }).notNull(),
+  recebidoEm: timestamp("recebidoEm").defaultNow().notNull(),
+});
+
+/** Cards com a confirmação de recebimento ligada e de quais {usuario, pasta} do FTP ela vem. */
+export const indicadoresLayoutRecebimento = mysqlTable("indicadores_layout_recebimento", {
+  id: int("id").autoincrement().primaryKey(),
+  layoutChave: varchar("layoutChave", { length: 400 }).notNull(),
+  origens: json("origens").$type<{ usuario: string; pasta: string }[]>().notNull(),
+  ativo: boolean("ativo").default(true).notNull(),
+  /** Manda no WhatsApp, uma vez por dia, a imagem do card quando ele vira "recebido". */
+  avisarWhatsApp: boolean("avisarWhatsApp").default(false).notNull(),
+  /** Destinos WhatsApp (`monarq_destino`) do aviso de recebido. */
+  destinoIds: json("destinoIds").$type<number[]>(),
+  /** Dias da semana em que o aviso de recebido sai (0 = dom … 6 = sáb). NULL = todos os dias. */
+  dias: json("dias").$type<number[] | null>(),
+  criadoPorId: int("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Aviso de "recebido" já mandado: uma linha por (card, dia de Brasília) — o "uma única vez". */
+export const indicadoresLayoutRecebimentoEnvio = mysqlTable("indicadores_layout_recebimento_envio", {
+  id: int("id").autoincrement().primaryKey(),
+  layoutChave: varchar("layoutChave", { length: 400 }).notNull(),
+  dia: varchar("dia", { length: 10 }).notNull(),
+  recebidoEm: timestamp("recebidoEm").notNull(),
+  enviadoEm: timestamp("enviadoEm").defaultNow().notNull(),
+});
 export type IndicadoresAlertaCfvConfig = typeof indicadoresAlertaCfvConfig.$inferSelect;
 
 /**
@@ -2909,3 +3546,351 @@ export const indicadoresPedidoLayoutHist = mysqlTable("indicadores_pedido_layout
   ),
 }));
 export type IndicadoresPedidoLayoutHist = typeof indicadoresPedidoLayoutHist.$inferSelect;
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════
+   Precificador (Gestão de Negócios) — prefixo `precificador_`
+   Espelho de tipagem. DDL versionado em server/scripts/precificador/apply-schema.mjs.
+   Regras puras, contratos e o registro declarativo de campos: shared/precificador.ts.
+   Retenção: só os últimos 60 dias (DELETE no cabeçalho → filhas por ON DELETE CASCADE).
+   ══════════════════════════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * Cabeçalho da precificação. Nasce `rascunho` no clique em "Começar" (usuário + data/hora + id) e a
+ * `ufOrigem` fica travada a partir daí — por isso os campos das etapas são NULL-áveis.
+ * Alvo exclusivo: `rgTributaria` XOR `cdCliente`.
+ */
+export const precificadorPrecificacao = mysqlTable("precificador_precificacao", {
+  idPrecificacao: int("idPrecificacao").autoincrement().primaryKey(),
+  /** Data + hora do início (o esboço pedia Date; a regra é registrar a hora também). */
+  dtPrecificacao: datetime("dtPrecificacao").notNull(),
+  /** 'SC' | 'RS' — define a aba e filtra todas as listas. */
+  ufOrigem: varchar("ufOrigem", { length: 2 }).notNull(),
+  /** 'precificacao' | 'cotacao' — as duas aplicações do painel (escolhido na 1ª etapa). */
+  tipo: varchar("tipo", { length: 16 }),
+  /** Etapa atual do wizard — fonte de verdade do progresso (há etapas opcionais). */
+  etapa: varchar("etapa", { length: 16 }),
+  cdSolicitante: int("cdSolicitante"),
+  /** Exclusivo com `rgTributaria`. */
+  cdCliente: int("cdCliente"),
+  /** Exclusivo com `cdCliente`. */
+  rgTributaria: int("rgTributaria"),
+  /** Usuário do portal que iniciou (sys_usuarios.id). */
+  idUsuario: int("idUsuario").notNull(),
+  /** 'rascunho' | 'finalizada' — ver STATUS em shared/precificador.ts. */
+  status: varchar("status", { length: 16 }).default("rascunho").notNull(),
+  criadoEm: timestamp("criadoEm").defaultNow().notNull(),
+  atualizadoEm: timestamp("atualizadoEm").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  dtIdx: index("prec_dt_idx").on(table.dtPrecificacao),
+  usuarioIdx: index("prec_usuario_idx").on(table.idUsuario),
+}));
+export type PrecificadorPrecificacao = typeof precificadorPrecificacao.$inferSelect;
+
+/**
+ * Contas correntes usadas na precificação. PK composta garante que a mesma conta não se repita na
+ * mesma precificação. Verba é valor OU percentual (a coluna não usada fica NULL).
+ */
+export const precificadorContaCorrente = mysqlTable("precificador_conta_corrente", {
+  idPrecificacao: int("idPrecificacao").notNull(),
+  cdContaCorrente: int("cdContaCorrente").notNull(),
+  pcVerba: decimal("pcVerba", { precision: 14, scale: 2 }),
+  vlVerba: decimal("vlVerba", { precision: 14, scale: 2 }),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.idPrecificacao, table.cdContaCorrente] }),
+}));
+export type PrecificadorContaCorrente = typeof precificadorContaCorrente.$inferSelect;
+
+/** Parâmetros da precificação (1:1). Investimento é valor OU percentual. */
+export const precificadorParametros = mysqlTable("precificador_parametros", {
+  idPrecificacao: int("idPrecificacao").primaryKey(),
+  pcComissao: decimal("pcComissao", { precision: 6, scale: 2 }),
+  /** "Outras despesas" — o parâmetro `extra` da consulta de cálculo. */
+  pcExtra: decimal("pcExtra", { precision: 6, scale: 2 }),
+  /** Chega sugerido em 4% na UI (PC_FRETE_PADRAO), mas é editável. */
+  pcFrete: decimal("pcFrete", { precision: 6, scale: 2 }),
+  /** `txst_extra` — taxa extra sobre o ST; só RS (PARAMETROS_SO_EM_UF), sugerida em 1,5%. */
+  pcTxStExtra: decimal("pcTxStExtra", { precision: 6, scale: 2 }),
+  vlInvestimento: decimal("vlInvestimento", { precision: 14, scale: 2 }),
+  pcInvestimento: decimal("pcInvestimento", { precision: 6, scale: 2 }),
+});
+export type PrecificadorParametros = typeof precificadorParametros.$inferSelect;
+
+/**
+ * Itens precificados. PK composta (idPrecificacao, cdProduto) — vários produtos, sem repetir.
+ * Editáveis: vlVenda, mcProduto, mkProduto, vlVerba, pcVerba. Os demais vêm da consulta.
+ * Campo novo aqui = também em ITEM_COLUNAS (shared/precificador.ts) + apply-schema.
+ */
+export const precificadorItem = mysqlTable("precificador_item", {
+  idPrecificacao: int("idPrecificacao").notNull(),
+  cdProduto: int("cdProduto").notNull(),
+  /** `tipo` do catálogo — "MEDICAMENTOS" / "NÃO MEDICAMENTO" (ver `ehMedicamento` no shared). */
+  tipoProduto: varchar("tipoProduto", { length: 40 }),
+  /** EAN (`cod_barra`) e razão social do fornecedor — identificação, fora de qualquer cálculo. */
+  codigoBarra: varchar("codigoBarra", { length: 20 }),
+  fornecedor: varchar("fornecedor", { length: 150 }),
+  /** `Cod_ClaTri` — classificação tributária; base do alerta fiscal (shared/precificadorFiscal.ts). */
+  codClaTri: varchar("codClaTri", { length: 10 }),
+  /** Códigos fiscais do cadastro — identificação na planilha (NCM/CEST da 1027). */
+  ncm: varchar("ncm", { length: 15 }),
+  cest: varchar("cest", { length: 15 }),
+  /** `prc_venda` — preço de hoje no ERP; base do desconto (ver `descontoDePreco` no shared). */
+  prcVendaAtual: decimal("prcVendaAtual", { precision: 14, scale: 2 }),
+  /** Desconto % do preço novo sobre o atual — derivado, recalculado a cada edição do preço. */
+  pcDesconto: decimal("pcDesconto", { precision: 6, scale: 2 }),
+  vlVenda: decimal("vlVenda", { precision: 14, scale: 2 }),
+  mcProduto: decimal("mcProduto", { precision: 6, scale: 2 }),
+  mkProduto: decimal("mkProduto", { precision: 6, scale: 2 }),
+  vlVerba: decimal("vlVerba", { precision: 14, scale: 2 }),
+  pcVerba: decimal("pcVerba", { precision: 6, scale: 2 }),
+  /** Curva ABC de venda (60 dias) da consulta 1030 — "A"/"B"/"C"; NULL = sem venda na janela. */
+  curva: varchar("curva", { length: 3 }),
+  /* Parâmetros POR ITEM (set/2026): NULL = herda o do registro (`precificador_parametros`).
+     Editáveis na modal do item; ver `premissasDoItem` em shared/precificador.ts. */
+  pcComissao: decimal("pcComissao", { precision: 6, scale: 2 }),
+  pcExtra: decimal("pcExtra", { precision: 6, scale: 2 }),
+  pcFrete: decimal("pcFrete", { precision: 6, scale: 2 }),
+  qtEstoque: decimal("qtEstoque", { precision: 14, scale: 2 }),
+  vlCusto: decimal("vlCusto", { precision: 14, scale: 2 }),
+  /** Custo que a consulta devolveu — `vlCusto` passa a ser o efetivo (out/2026: custo informado). */
+  vlCustoConsulta: decimal("vlCustoConsulta", { precision: 14, scale: 2 }),
+  pcIcms: decimal("pcIcms", { precision: 6, scale: 2 }),
+  /** PIS/COFINS do produto (0 ou 9,25 conforme o CST) — entra na conta da MC. */
+  pcPisCofins: decimal("pcPisCofins", { precision: 6, scale: 2 }),
+  /** Redução da base do ICMS (%) — descritiva (a redução já está embutida em `pcIcms`). */
+  pcRedIcms: decimal("pcRedIcms", { precision: 6, scale: 2 }),
+  /** Derivado do preço (preço × ICMS%), recalculado a cada edição da Pç. venda. */
+  vlIcms: decimal("vlIcms", { precision: 14, scale: 2 }),
+  /* ─── Substituição tributária (só RS) ───────────────────────────────────────────────────────
+     `vlSt`/`vlComSt` são DERIVADOS do preço e refeitos a cada edição; os demais são os insumos que
+     a 1032 devolve e sem os quais o rascunho reaberto não teria como recalcular o ST. */
+  vlSt: decimal("vlSt", { precision: 14, scale: 2 }),
+  /** Renomeada de `vlCustoSt` em set/2026: a fonte é `vl_comst` = preço + ST, não custo. */
+  vlComSt: decimal("vlComSt", { precision: 14, scale: 2 }),
+  /** `pc_icms` cru da 1032 — a NOMINAL; `pcIcms` guarda a efetiva. */
+  pcIcmsNominal: decimal("pcIcmsNominal", { precision: 6, scale: 2 }),
+  /** `pc_diferimento` — reduz a alíquota do ICMS (só onde há PIS/COFINS). */
+  pcDiferimento: decimal("pcDiferimento", { precision: 8, scale: 4 }),
+  vlPmpf: decimal("vlPmpf", { precision: 14, scale: 4 }),
+  pcMva: decimal("pcMva", { precision: 8, scale: 4 }),
+  pcRecBaseIcmsSt: decimal("pcRecBaseIcmsSt", { precision: 8, scale: 4 }),
+  pcDebIcms: decimal("pcDebIcms", { precision: 6, scale: 2 }),
+  /** Taxa extra sobre o ST por item (NULL = herda o do registro). */
+  pcTxStExtra: decimal("pcTxStExtra", { precision: 6, scale: 2 }),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.idPrecificacao, table.cdProduto] }),
+}));
+export type PrecificadorItem = typeof precificadorItem.$inferSelect;
+
+/* ─── Comercial → Pedidos Cortados: monitoramento por política ───────────────
+ * Ver server/scripts/pedidos-cortados/apply-schema.mjs e docs/pedidos-cortados-handoff.md.
+ */
+
+/** Um monitoramento: políticas + tipo de corte + janela + quem é avisado (em tela e WhatsApp). */
+export const comercialCorteMonitor = mysqlTable("comercial_corte_monitor", {
+  id: int("id").autoincrement().primaryKey(),
+  nome: varchar("nome", { length: 80 }).notNull(),
+  ativo: boolean("ativo").default(true).notNull(),
+  /** Ids das políticas (`Id_PolCom` da POCOM). */
+  politicaIds: json("politicaIds").$type<number[]>().notNull(),
+  /** "REJEITADO TOTAL" | "PARCIAL". */
+  tipos: json("tipos").$type<string[]>().notNull(),
+  diasSemana: json("diasSemana").$type<number[]>().notNull(),
+  horaInicio: int("horaInicio").default(8).notNull(),
+  horaFim: int("horaFim").default(18).notNull(),
+  /** Usuários do portal que recebem o alerta em tela. */
+  destinatarioIds: json("destinatarioIds").$type<number[]>().notNull(),
+  /** Destinos WhatsApp (`monarq_destino`). */
+  destinoIds: json("destinoIds").$type<number[]>().notNull(),
+  /** Falta registrar, sem avisar, os cortes de hoje que já existiam (criação, regra nova, religar). */
+  basePendente: boolean("basePendente").default(true).notNull(),
+  criadoPorId: int("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Cada pedido que um monitoramento já viu — é o que impede avisar o mesmo corte duas vezes. */
+export const comercialCorteAviso = mysqlTable("comercial_corte_aviso", {
+  id: int("id").autoincrement().primaryKey(),
+  monitorId: int("monitorId").notNull().references(() => comercialCorteMonitor.id, { onDelete: "cascade" }),
+  chavePedido: varchar("chavePedido", { length: 120 }).notNull(),
+  dataPedido: varchar("dataPedido", { length: 10 }).notNull(),
+  /** Registrado na linha de base: já existia quando o monitoramento passou a valer, não é avisado. */
+  silencioso: boolean("silencioso").default(false).notNull(),
+  origem: varchar("origem", { length: 12 }).notNull(),
+  cnpj: varchar("cnpj", { length: 14 }).notNull(),
+  razaoSocial: varchar("razaoSocial", { length: 120 }).notNull(),
+  codigoPedidoCliente: varchar("codigoPedidoCliente", { length: 50 }).notNull(),
+  estados: varchar("estados", { length: 20 }).notNull(),
+  politicas: varchar("politicas", { length: 255 }).notNull(),
+  status: varchar("status", { length: 20 }).notNull(),
+  itensCortados: int("itensCortados").notNull(),
+  valorCortado: decimal("valorCortado", { precision: 14, scale: 2 }).notNull(),
+  motivo: varchar("motivo", { length: 255 }),
+  detectadoEm: timestamp("detectadoEm").defaultNow().notNull(),
+}, (table) => ({
+  pedidoUnique: uniqueIndex("comercial_corte_aviso_pedido_unique").on(table.monitorId, table.chavePedido, table.dataPedido),
+  detectadoIdx: index("comercial_corte_aviso_detectado_idx").on(table.detectadoEm),
+}));
+
+/** Até qual aviso cada pessoa já viu (o alerta em tela some ao fechar e volta com corte novo). */
+export const comercialCorteAvisoVisto = mysqlTable("comercial_corte_aviso_visto", {
+  userId: int("userId").primaryKey(),
+  vistoAteId: int("vistoAteId").notNull(),
+  vistoEm: timestamp("vistoEm").defaultNow().onUpdateNow().notNull(),
+});
+
+/**
+ * Relatórios → Cadastro Fiscal - Produto: configuração do ALERTA por WhatsApp (singleton, 1 linha).
+ * De hora em hora, nos dias/horas da agenda (fuso SP, fim INCLUSIVO — ver `ehHoraDeChecar` em
+ * `shared/cadastroFiscal.ts`), o disparo consulta a 1040 e, se houver produto, enfileira a mensagem
+ * em `monarq_wa_outbox` para cada destino. Lista vazia = nada a fazer.
+ * Schema: server/scripts/relatorios/apply-schema.mjs.
+ */
+export const relatoriosCadastroFiscalAlerta = mysqlTable("relatorios_cadastro_fiscal_alerta", {
+  id: int("id").autoincrement().primaryKey(),
+  ativo: boolean("ativo").default(true).notNull(),
+  /** IDs de `monarq_destino` (base de contatos compartilhada). */
+  destinoIds: json("destinoIds").$type<number[]>().notNull(),
+  /** Dias da semana (0=dom … 6=sáb). */
+  diasSemana: json("diasSemana").$type<number[]>().notNull(),
+  horaInicio: int("horaInicio").default(8).notNull(),
+  /** INCLUSIVO: 18 = a checagem das 18h também roda. */
+  horaFim: int("horaFim").default(18).notNull(),
+  /** Hora (SP) do último disparo, "AAAA-MM-DDTHH" — impede dois envios na mesma hora. */
+  ultimaHoraEnviada: varchar("ultimaHoraEnviada", { length: 16 }),
+  ultimoEnvioEm: timestamp("ultimoEnvioEm"),
+  /** Quantos produtos havia no último envio (aparece na modal). */
+  ultimoEnvioQtd: int("ultimoEnvioQtd"),
+  atualizadoPor: int("atualizadoPor"),
+  atualizadoEm: timestamp("atualizadoEm").defaultNow().onUpdateNow().notNull(),
+});
+export type RelatoriosCadastroFiscalAlerta = typeof relatoriosCadastroFiscalAlerta.$inferSelect;
+
+/** Aviso por WhatsApp do Monitoramento de Infraestrutura. DDL em server/scripts/infraestrutura/apply-schema.mjs. */
+export const infraestruturaAviso = mysqlTable("infraestrutura_aviso", {
+  id: int("id").autoincrement().primaryKey(),
+  nome: varchar("nome", { length: 80 }).notNull(),
+  ativo: boolean("ativo").default(true).notNull(),
+  /** Chaves dos itens vigiados (`chaveDoMonitor`/`chaveDaAntena` em shared/infraestrutura.ts). */
+  itens: json("itens").$type<string[]>().notNull(),
+  limiteMin: int("limiteMin").default(5).notNull(),
+  recorrente: boolean("recorrente").default(false).notNull(),
+  repetirMin: int("repetirMin").default(60).notNull(),
+  avisarRetorno: boolean("avisarRetorno").default(true).notNull(),
+  /** Destinos WhatsApp (`monarq_destino`). */
+  destinoIds: json("destinoIds").$type<number[]>().notNull(),
+  criadoPorId: int("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Parada em curso de um item vigiado por um aviso (some quando o item volta). */
+export const infraestruturaAvisoEstado = mysqlTable("infraestrutura_aviso_estado", {
+  id: int("id").autoincrement().primaryKey(),
+  avisoId: int("avisoId").notNull(),
+  chave: varchar("chave", { length: 400 }).notNull(),
+  desdeEm: bigint("desdeEm", { mode: "number" }).notNull(),
+  avisadoEm: bigint("avisadoEm", { mode: "number" }),
+  ultimoEnvioEm: bigint("ultimoEnvioEm", { mode: "number" }),
+});
+
+/** Histórico de falhas/reativações do Monitoramento (90 dias). DDL em server/scripts/infraestrutura/apply-schema.mjs. */
+export const infraestruturaIncidente = mysqlTable("infraestrutura_incidente", {
+  id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
+  chave: varchar("chave", { length: 400 }).notNull(),
+  nome: varchar("nome", { length: 200 }).notNull(),
+  onde: varchar("onde", { length: 200 }).notNull(),
+  grupo: varchar("grupo", { length: 120 }).notNull(),
+  tipo: varchar("tipo", { length: 16 }).notNull(),
+  situacao: varchar("situacao", { length: 16 }).notNull(),
+  texto: varchar("texto", { length: 80 }).notNull(),
+  inicioEm: bigint("inicioEm", { mode: "number" }).notNull(),
+  fimEm: bigint("fimEm", { mode: "number" }),
+});
+
+/** Singleton (id=1): início do histórico e última rodada do job. */
+export const infraestruturaColeta = mysqlTable("infraestrutura_coleta", {
+  id: int("id").primaryKey(),
+  inicioEm: bigint("inicioEm", { mode: "number" }).notNull(),
+  ultimaEm: bigint("ultimaEm", { mode: "number" }).notNull(),
+});
+
+/* ─────────────── Gestão de Negócios → Classificação de Fornecedores ─────────────── */
+/* DDL em server/scripts/fornecedores/apply-schema.mjs (espelho só para tipagem). */
+
+/** Categoria do fornecedor, pela chave do produto no ERP: o código do FABRICANTE. */
+export const gnFornecedorCategoria = mysqlTable("gn_fornecedor_categoria", {
+  codFabricante: int("codFabricante").primaryKey(),
+  /** Valor de `CATEGORIAS_FORNECEDOR` (shared/fornecedoresClassificacao.ts). */
+  categoria: varchar("categoria", { length: 32 }).notNull(),
+  /** Nomes no momento da gravação — o histórico continua legível se o ERP renomear. */
+  fabricante: varchar("fabricante", { length: 120 }),
+  fornecedor: varchar("fornecedor", { length: 160 }),
+  atualizadoPor: int("atualizadoPor"),
+  atualizadoEm: timestamp("atualizadoEm").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Decisão da curadoria sobre um produto — vence a categoria do fornecedor. */
+export const gnProdutoDecisao = mysqlTable(
+  "gn_produto_decisao",
+  {
+    codProduto: int("codProduto").primaryKey(),
+    categoria: varchar("categoria", { length: 32 }).notNull(),
+    /** Só medicamento: entra em "Genéricos e Similares"? NULL = não decidido. */
+    genericoSimilar: boolean("genericoSimilar"),
+    /** NCM + classe tributária na hora da decisão: mudou, a decisão volta para revisão. */
+    assinatura: varchar("assinatura", { length: 255 }).notNull(),
+    codFabricante: int("codFabricante"),
+    descricao: varchar("descricao", { length: 200 }),
+    decididoPor: int("decididoPor").notNull(),
+    decididoEm: timestamp("decididoEm").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ fabricanteIdx: index("idx_gn_decisao_fabricante").on(t.codFabricante) }),
+);
+
+/** Toda alteração de categoria (fornecedor ou produto), de qualquer origem. */
+export const gnClassificacaoHistorico = mysqlTable(
+  "gn_classificacao_historico",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    /** "fornecedor" | "produto" */
+    alvo: varchar("alvo", { length: 16 }).notNull(),
+    chave: int("chave").notNull(),
+    nome: varchar("nome", { length: 200 }),
+    /** "categoria" | "genericoSimilar" */
+    campo: varchar("campo", { length: 32 }).notNull(),
+    antes: varchar("antes", { length: 64 }),
+    depois: varchar("depois", { length: 64 }),
+    /** "manual" | "planilha" | "curadoria" */
+    origem: varchar("origem", { length: 16 }).notNull(),
+    arquivo: varchar("arquivo", { length: 200 }),
+    userId: int("userId").notNull(),
+    em: timestamp("em").defaultNow().notNull(),
+  },
+  (t) => ({
+    alvoIdx: index("idx_gn_hist_alvo").on(t.alvo, t.chave),
+    emIdx: index("idx_gn_hist_em").on(t.em),
+  }),
+);
+
+/** Alerta por WhatsApp (singleton): pendências de classificação, com intervalo configurável. */
+export const gnClassificacaoAlerta = mysqlTable("gn_classificacao_alerta", {
+  id: int("id").autoincrement().primaryKey(),
+  ativo: boolean("ativo").default(false).notNull(),
+  /** IDs de `monarq_destino` (base de contatos compartilhada). */
+  destinoIds: json("destinoIds").$type<number[]>().notNull(),
+  diasSemana: json("diasSemana").$type<number[]>().notNull(),
+  horaInicio: int("horaInicio").default(8).notNull(),
+  /** Fim EXCLUSIVO (janela contínua, regra `estaAtivoAgora`). */
+  horaFim: int("horaFim").default(18).notNull(),
+  intervaloMin: int("intervaloMin").default(30).notNull(),
+  avisarFornecedores: boolean("avisarFornecedores").default(true).notNull(),
+  avisarCuradoria: boolean("avisarCuradoria").default(false).notNull(),
+  avisarResolvido: boolean("avisarResolvido").default(true).notNull(),
+  /** Estado do episódio: primeiro aviso e último envio (NULL = nada avisado). */
+  avisadoEm: timestamp("avisadoEm"),
+  ultimoEnvioEm: timestamp("ultimoEnvioEm"),
+  ultimoEnvioQtd: int("ultimoEnvioQtd"),
+  atualizadoPor: int("atualizadoPor"),
+  atualizadoEm: timestamp("atualizadoEm").defaultNow().onUpdateNow().notNull(),
+});

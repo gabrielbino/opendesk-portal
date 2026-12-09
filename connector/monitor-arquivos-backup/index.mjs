@@ -1,7 +1,7 @@
 /**
  * Backup de pedidos por RETENÇÃO — submódulo "Monitor de Pedidos" (Indicadores) do portal OpenDesk.
  * ═══════════════════════════════════════════════════════════════════════════════════
- * Job na VM Ubuntu srvappapi (systemd timer). A cada execução lê do portal o CORTE da retenção
+ * Job na VM Ubuntu vm-apps (systemd timer). A cada execução lê do portal o CORTE da retenção
  * (mantém na pasta só os últimos N dias; arquiva o `mtime < corte`), as extensões, a retenção
  * dos zips e os caminhos. Para CADA caminho de pedidos ativo:
  *   • seleciona os arquivos (pelas extensões) mais ANTIGOS que o corte;

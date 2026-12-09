@@ -1,7 +1,7 @@
 [Unit]
 # ─────────────────────────────────────────────────────────────────────────────
 # WA Gateway "Monitor de Integrações" (OpenDesk) — serviço systemd (Linux).
-# Roda na VM srvappapi. Restart=always faz voltar sozinho após queda.
+# Roda na VM vm-apps. Restart=always faz voltar sozinho após queda.
 # Placeholders __USER__ / __DIR__ / __NODE__ preenchidos pelo install-service.sh.
 # ─────────────────────────────────────────────────────────────────────────────
 Description=WA Gateway - Monitor de Integrações (OpenDesk)

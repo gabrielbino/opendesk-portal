@@ -20,7 +20,7 @@ type Pt = readonly [number, number];
  * Constrói um caminho SVG SUAVE (spline Catmull-Rom → curvas de Bézier cúbicas) passando por
  * todos os pontos. Deixa a mini-tendência com curvas arredondadas (em vez de segmentos retos).
  */
-function smoothPath(pts: readonly Pt[]): string {
+export function smoothPath(pts: ReadonlyArray<readonly [number, number]>): string {
   if (pts.length < 2) return "";
   if (pts.length === 2) return `M${pts[0]![0]},${pts[0]![1]} L${pts[1]![0]},${pts[1]![1]}`;
   let d = `M${pts[0]![0].toFixed(2)},${pts[0]![1].toFixed(2)}`;

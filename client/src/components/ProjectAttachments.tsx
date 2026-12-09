@@ -31,7 +31,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 
 interface ProjectAttachmentsProps {
   projectId: number;
@@ -166,28 +165,23 @@ export function ProjectAttachments({
 
   const uploadToS3 = async (
     file: File
-  ): Promise<{ url: string; key: string }> => {
+  ): Promise<string> => {
     const formData = new FormData();
     formData.append("file", file);
 
-    const timestamp = Date.now();
-    const randomSuffix = Math.random().toString(36).substring(7);
-    const fileKey = `projects/${projectId}/${timestamp}-${randomSuffix}-${file.name}`;
-
+    /* A chave é montada pelo SERVIDOR — o cliente só diz a que projeto o anexo pertence. */
     const response = await fetch("/api/upload", {
       method: "POST",
       body: formData,
-      headers: {
-        "X-File-Key": fileKey,
-      },
+      headers: { "X-Upload-Escopo": `projects:${projectId}` },
     });
 
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error("Falha no upload do arquivo");
+      throw new Error(data.error || "Falha no upload do arquivo");
     }
-
-    const data = await response.json();
-    return { url: data.url, key: fileKey };
+    /* Só a chave: quem registra o anexo manda ela, e o servidor monta a URL. */
+    return data.key;
   };
 
   const handleFiles = useCallback(
@@ -230,7 +224,7 @@ export function ProjectAttachments({
             )
           );
 
-          const { url, key } = await uploadToS3(uploadingFile.file);
+          const key = await uploadToS3(uploadingFile.file);
 
           setUploadingFiles((prev) =>
             prev.map((f) =>
@@ -243,7 +237,6 @@ export function ProjectAttachments({
           await createMutation.mutateAsync({
             projectId,
             fileName: uploadingFile.file.name,
-            fileUrl: url,
             fileKey: key,
             mimeType: uploadingFile.file.type,
             fileSize: uploadingFile.file.size,

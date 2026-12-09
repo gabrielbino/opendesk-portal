@@ -30,7 +30,7 @@ describe("Project Attachments", () => {
         category: "imagem" as const,
         description: null,
         uploadedById: 1,
-        uploadedByName: "Daniel TI",
+        uploadedByName: "Suporte TI",
         createdAt: Date.now(),
       };
 
@@ -46,7 +46,7 @@ describe("Project Attachments", () => {
         category: "imagem",
         description: null,
         uploadedById: 1,
-        uploadedByName: "Daniel TI",
+        uploadedByName: "Suporte TI",
         createdAt: Date.now(),
       });
 
@@ -68,7 +68,7 @@ describe("Project Attachments", () => {
         category: "planilha" as const,
         description: null,
         uploadedById: 1,
-        uploadedByName: "Daniel TI",
+        uploadedByName: "Suporte TI",
         createdAt: Date.now(),
       };
 
@@ -84,7 +84,7 @@ describe("Project Attachments", () => {
         category: "planilha",
         description: null,
         uploadedById: 1,
-        uploadedByName: "Daniel TI",
+        uploadedByName: "Suporte TI",
         createdAt: Date.now(),
       });
 
@@ -165,7 +165,7 @@ describe("Project Attachments", () => {
           category: "imagem",
           description: null,
           uploadedById: 1,
-          uploadedByName: "Daniel TI",
+          uploadedByName: "Suporte TI",
           createdAt: Date.now(),
         },
         {
@@ -179,7 +179,7 @@ describe("Project Attachments", () => {
           category: "planilha",
           description: null,
           uploadedById: 1,
-          uploadedByName: "Daniel TI",
+          uploadedByName: "Suporte TI",
           createdAt: Date.now() - 1000,
         },
       ];
@@ -215,7 +215,7 @@ describe("Project Attachments", () => {
         category: "imagem",
         description: null,
         uploadedById: 1,
-        uploadedByName: "Daniel TI",
+        uploadedByName: "Suporte TI",
         createdAt: Date.now(),
       };
 
@@ -311,7 +311,7 @@ describe("Project Attachments", () => {
       await db.logDevActivity({
         action: "create",
         userId: 1,
-        userName: "Daniel TI",
+        userName: "Suporte TI",
         entityType: "project",
         entityId: 10,
         entityName: "Projeto Teste",
@@ -335,7 +335,7 @@ describe("Project Attachments", () => {
       await db.logDevActivity({
         action: "delete",
         userId: 1,
-        userName: "Daniel TI",
+        userName: "Suporte TI",
         entityType: "project",
         entityId: 10,
         entityName: "Projeto Teste",

@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  avisaNoDia,
   descreverAgenda,
+  descreverDias,
+  diasParaGravar,
   estaAtivoAgora,
   normalizarAgenda,
-  partesSP,
   type Agenda,
 } from "@shared/agenda";
+import { partesSP } from "@shared/datas";
 
 describe("normalizarAgenda", () => {
   it("dedup, ordena e descarta dias fora de 0..6", () => {
@@ -66,5 +69,36 @@ describe("descreverAgenda", () => {
     expect(descreverAgenda({ diasSemana: [], horaInicio: 0, horaFim: 24 })).toBe(
       "Nenhum dia marcado (inativo)",
     );
+  });
+});
+
+describe("dias da semana de um aviso", () => {
+  // 09/11/2026 é segunda; 08/11 domingo. Horário de SP montado em UTC (SP = UTC−3).
+  const sp = (dia: number, hora: number) => new Date(Date.UTC(2026, 10, dia, hora + 3));
+
+  it("avisa só nos dias marcados, pelo dia de SP", () => {
+    expect(avisaNoDia([1, 2, 3, 4, 5], sp(9, 10))).toBe(true);
+    expect(avisaNoDia([1, 2, 3, 4, 5], sp(8, 10))).toBe(false);
+    // domingo 22h em SP já é segunda em UTC
+    expect(avisaNoDia([0], sp(8, 22))).toBe(true);
+    expect(avisaNoDia([1], sp(8, 22))).toBe(false);
+  });
+
+  /** 🔒 Avisos anteriores à escolha têm NULL no banco e continuam avisando todo dia. */
+  it("NULL ou vazio = todos os dias", () => {
+    expect(avisaNoDia(null, sp(8, 10))).toBe(true);
+    expect(avisaNoDia([], sp(8, 10))).toBe(true);
+  });
+
+  it("grava os 7 dias como NULL e limpa o resto", () => {
+    expect(diasParaGravar([6, 0, 1, 2, 3, 4, 5])).toBeNull();
+    expect(diasParaGravar([5, 1, 1, 9, -1])).toEqual([1, 5]);
+    expect(diasParaGravar([])).toEqual([]);
+  });
+
+  it("descreve os dias para a lista", () => {
+    expect(descreverDias(null)).toBe("todos os dias");
+    expect(descreverDias([1, 2, 3, 4, 5])).toBe("seg a sex");
+    expect(descreverDias([0, 6])).toBe("dom, sáb");
   });
 });

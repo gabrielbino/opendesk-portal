@@ -1,4 +1,4 @@
-import { Settings, Users, Newspaper, HardDrive, Activity, Sliders, Bug, CreditCard } from "lucide-react";
+import { Settings, Users, UsersRound, Newspaper, HardDrive, Activity, Sliders, Bug, CreditCard, Mail, Server } from "lucide-react";
 import ModuleHub from "@/components/templates/ModuleHub";
 import type { SubmoduleConfig } from "@/components/templates/ModuleHub";
 
@@ -18,6 +18,14 @@ const adminSubmodules: SubmoduleConfig[] = [
     icon: <Users size={24} />,
     path: "/admin/usuarios",
     color: "from-violet-500 to-violet-600",
+  },
+  {
+    id: "contas-cliente",
+    name: "Contas de clientes",
+    description: "Quem acessa o Portal do Cliente: lojas ligadas, último acesso e desabilitar acesso",
+    icon: <UsersRound size={24} />,
+    path: "/admin/contas-cliente",
+    color: "from-violet-500 to-purple-600",
   },
   {
     id: "comunicados",
@@ -52,6 +60,22 @@ const adminSubmodules: SubmoduleConfig[] = [
     color: "from-red-500 to-red-600",
   },
   {
+    id: "email-templates",
+    name: "Modelos de E-mail",
+    description: "Conteúdo e aparência das mensagens que o portal envia, com prévia e teste",
+    icon: <Mail size={24} />,
+    path: "/admin/emails",
+    color: "from-sky-500 to-blue-600",
+  },
+  {
+    id: "monitoramento",
+    name: "Monitoramento",
+    description: "Links de internet, serviços do servidor do ERP e antenas Wi-Fi, ao vivo (Grafana do provedor de TI)",
+    icon: <Server size={24} />,
+    path: "/admin/monitoramento",
+    color: "from-sky-600 to-sky-700",
+  },
+  {
     id: "assinaturas",
     name: "Assinaturas e Licenças",
     description: "Gerenciamento de contratos, renovações, custos e alertas de vencimento",
@@ -66,7 +90,7 @@ export default function AdminPanel() {
     <ModuleHub
       title="Administração"
       subtitle="Gerenciamento centralizado do portal"
-      icon={<Settings size={20} />}
+      icon={<Settings size={22} />}
       iconGradient="from-slate-600 to-slate-700"
       submodules={adminSubmodules}
       backPath="/dashboard"

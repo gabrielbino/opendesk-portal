@@ -156,6 +156,19 @@ export const parcialRouter = router({
       return { ok: true, msg: input.habilitado ? "Envio habilitado" : "Envio desabilitado" };
     }),
 
+  /**
+   * Atualizar dados de um envio: pede ao bot para RECALCULAR da base (SQL Server) e
+   * republicar médias/RCAs/previews — SEM enviar no WhatsApp. É o que destrava RCAs/médias
+   * defasados. Aplicado no próximo heartbeat (~10s); exige o bot online.
+   */
+  atualizarDados: protectedProcedure
+    .use(UPDATE)
+    .input(z.object({ envioId: z.number().int().positive() }))
+    .mutation(async ({ input }) => {
+      cp.solicitarAtualizacao(input.envioId);
+      return { ok: true, msg: "Atualização solicitada — os dados são recalculados da base em ~10s." };
+    }),
+
   /** Soft-restart: reconecta o WhatsApp (mesmo processo, mantém sessão, ~10s). */
   reiniciarBot: protectedProcedure
     .use(UPDATE)

@@ -1,7 +1,8 @@
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
+import { notificarAdmins } from "./_core/notification";
+import { publicProcedure, protectedProcedure, adminProcedure, router } from "./_core/trpc";
 import { z } from "zod";
 import * as db from "./db";
 import { eq } from "drizzle-orm";
@@ -10,10 +11,120 @@ import bcrypt from "bcryptjs";
 import * as loginRateLimit from "./loginRateLimit";
 import { sdk } from "./_core/sdk";
 import { TRPCError } from "@trpc/server";
-import { hasModulePermission, MODULES, ACTIONS } from "@shared/permissions";
+import { hasModulePermission, hasPermission, parsePermissions, MODULES, ACTIONS } from "@shared/permissions";
+import { MAX_IMAGENS_POR_COMENTARIO, motivoParaRecusar } from "@shared/suporteAnexos";
+import { alternarFixada } from "@shared/chatRetencao";
+import { podeReceberTransferencia } from "@shared/chatOperadores";
+import {
+  jaAvaliada,
+  listarAvaliacoesChat,
+  resumoAvaliacoesChat,
+} from "./db/chatAvaliacoes";
+import { contarNaoLidasDoUsuario, listarConversasDoUsuario } from "./db/chatConversas";
+import { transferirAtendimento } from "./db/chatTransferencia";
+import {
+  avaliarConfirmacao,
+  avaliarEnvio,
+  codigoBemFormado,
+  DOMINIO_CORPORATIVO,
+  ehDominioCorporativo,
+  expiraEmDe,
+  normalizarEmail,
+} from "@shared/cadastroVerificacao";
+import { codigoConfere, gerarCodigo, hashCodigo } from "./cadastroCodigo";
+import {
+  getCadastroPendente,
+  limparCadastrosExpirados,
+  registrarTentativa,
+  removerCadastroPendente,
+  salvarCadastroPendente,
+} from "./db/cadastroPendente";
+import { enviarEmail } from "./email";
+import {
+  mensagemCodigoVerificacao,
+  mensagemRecuperacaoSenha,
+  mensagemSenhaAlterada,
+} from "./emailMensagens";
+import { ENV } from "./_core/env";
+import { problemaNaSenha } from "@shared/senha";
+import { grupoInicial } from "@shared/gruposPermissao";
+import { exigirAcessoAoChamado } from "./db/suporteVisibilidade";
+import { arquivoDaPasta } from "./rotaAutenticada";
+import { invalidarCacheDeGrupos } from "./permissoesEfetivas";
+import { subtrairPermissoes } from "@shared/permissoesEfetivas";
+import {
+  ESCOPO_TOKEN,
+  MENSAGEM_NEUTRA,
+  avaliarToken,
+  baseUrlUtilizavel,
+  linkDeRecuperacao,
+  avaliarEnvio as avaliarEnvioSenha,
+  expiraEmDe as expiraEmSenha,
+} from "@shared/recuperacaoSenha";
+import { hashDeToken, sortearTokenLongo } from "./tokenDescartavel";
+import {
+  consumirTokenSenha,
+  derrubarSessoesDoUsuario,
+  getTokenSenhaDoUsuario,
+  getTokenSenhaPorHash,
+  limparTokensSenhaExpirados,
+  salvarTokenSenha,
+} from "./db/senhaToken";
+
+/**
+ * Quem pode ATENDER o chat: a permissão **`Suporte → Chat — atendimento`**, e nada além dela.
+ *
+ * Ponto ÚNICO — 8 checagens do router (fila, aceitar, transferir, encerrar, meus atendimentos,
+ * disponibilidade, operadores) e as duas telas leem daqui. Foi essa centralização que tornou a
+ * troca abaixo barata; com a regra espalhada, um ponto esquecido faria a tela oferecer o que o
+ * servidor recusa.
+ *
+ * ⚠️ **Duas mudanças, nesta ordem histórica:**
+ *
+ * 1. era `role === 'admin'` em sete pontos — boa parte do time de suporte não é admin do portal,
+ *    então o atendente via o botão e tomava FORBIDDEN ao clicar;
+ * 2. virou `SUPORTE` + `Editar` (set/2026), o que resolveu aquilo mas **acoplou duas coisas
+ *    diferentes**: quem ganhava permissão para fazer triagem de chamado virava atendente de chat
+ *    sem ninguém decidir, e não havia como pôr alguém no chat sem lhe dar poder sobre os chamados.
+ *
+ * Agora é folha própria na `PERMISSION_TREE`. **`READ` é o gate** — a folha existe para dizer
+ * "atende o chat", que é uma capacidade só; ler a fila e pegar um atendimento não são decisões
+ * separáveis na prática (quem vê a fila e não pode aceitar só descobre isso no clique, que é
+ * exatamente o defeito do item 1). Mesmo desenho das folhas de Power BI, que também usam só `READ`.
+ * Se um dia existir "supervisor que observa sem pegar caso", aí sim `UPDATE` ganha significado.
+ */
+function podeAtenderChat(user: { role: string; permissions?: unknown }): boolean {
+  return hasPermission(user, MODULES.SUPORTE_CHAT, ACTIONS.READ);
+}
+
+const RECUSA_ATENDIMENTO = "Você não tem permissão para atender o chat de suporte.";
+
+/**
+ * **Guarda de acesso a uma conversa do chat.** Só quem participa dela entra — ler ou escrever.
+ *
+ * 🔒 Até set/2026 nenhum endpoint de `chat` checava isso, nem no router nem no banco: as consultas
+ * filtravam apenas por `conversationId`. Qualquer usuário autenticado podia, trocando um número na
+ * chamada, **ler a conversa inteira de qualquer atendimento e escrever dentro dela**. O chat carrega
+ * print de tela e desabafo de quem pediu ajuda; era isso que estava exposto.
+ *
+ * ⚠️ **Não há atalho para quem atende.** Ser do suporte não dá acesso a atendimento alheio — quem
+ * aceitou vira participante no mesmo instante (`acceptChatFromQueue`), então o caminho legítimo já
+ * passa por aqui. Se um dia existir tela de auditoria/histórico para o gestor, ela ganha endpoint
+ * próprio com a sua própria regra, em vez de afrouxar esta.
+ *
+ * `FORBIDDEN` e não `NOT_FOUND`: o id vem de quem já está dentro do fluxo, e mascarar a existência
+ * da conversa não protege nada aqui — o que protege é a checagem.
+ */
+async function assertAcessoConversa(conversationId: number, userId: number) {
+  if (!(await db.ehParticipanteDaConversa(conversationId, userId))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Esta conversa não é sua.",
+    });
+  }
+}
 import { requirePermission } from "./permissionMiddleware";
-import { responsibilitiesRouter } from "./routers/responsibilities";
-import { gamificationRouter, taskCommentsRouter, taskTemplatesRouter, kanbanRouter } from "./routers/taskEnhancements";
+import { gamificationRouter, taskCommentsRouter, taskTemplatesRouter } from "./routers/taskEnhancements";
 import { itInventoryRouter } from "./routers/itInventory";
 import { inventarioMapaRouter } from "./routers/inventarioMapa";
 import { commercialRouter } from "./routers/commercial";
@@ -27,23 +138,42 @@ import { indicadoresRouter } from "./routers/indicadores";
 import { contatosRouter } from "./routers/contatos";
 import { perfilRouter } from "./routers/perfil";
 import { associativismoRouter } from "./routers/associativismo";
+import { pedidosCortadosRouter } from "./routers/pedidosCortados";
+import { suporteIndicadoresRouter } from "./routers/suporteIndicadores";
+import { filtrosChamadoSchema } from "./routers/filtrosChamadoSchema";
+import { intervaloSchema } from "./routers/intervaloSchema";
+import {
+  ehAutoAtendimento,
+  exigeAvaliacao,
+  podeConcluir,
+  statusAoResolver,
+  statusComportaAguardo,
+} from "@shared/suporteFluxo";
+import { getAvaliacoesPorAtendente } from "./db/suporteIndicadores";
 import { monitorArquivosRouter } from "./routers/monitorArquivos";
 import { pescadorRouter } from "./routers/pescador";
+import { precificadorRouter } from "./routers/precificador";
+import { mapaComprasRouter } from "./routers/mapaCompras";
+import { relatoriosRouter } from "./routers/relatorios";
+import { infraestruturaRouter } from "./routers/infraestrutura";
+import { cadastroFiscalRouter } from "./routers/cadastroFiscal";
+import { fornecedoresClassificacaoRouter } from "./routers/fornecedoresClassificacao";
+import { emailTemplatesRouter } from "./routers/emailTemplates";
 import { parcialRouter } from "./routers/parcial";
 import { repassesRouter } from "./routers/repasses";
 import { adminRouter } from "./routers/admin";
 import { subscriptionsRouter } from "./routers/subscriptions";
+import { contasClienteRouter } from "./routers/contasCliente";
+import { contasDemoPublicas } from "./demo";
 // Email service removed - keeping system notifications only
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 export const appRouter = router({
   system: systemRouter,
-  responsibilities: responsibilitiesRouter,
   gamification: gamificationRouter,
   taskComments: taskCommentsRouter,
   taskTemplates: taskTemplatesRouter,
-  kanban: kanbanRouter,
   itInventory: itInventoryRouter,
   inventarioMapa: inventarioMapaRouter,
   commercial: commercialRouter,
@@ -57,41 +187,40 @@ export const appRouter = router({
   contatos: contatosRouter,
   perfil: perfilRouter,
   associativismo: associativismoRouter,
+  pedidosCortados: pedidosCortadosRouter,
+  suporteIndicadores: suporteIndicadoresRouter,
   monitorArquivos: monitorArquivosRouter,
   pescador: pescadorRouter,
+  precificador: precificadorRouter,
+  mapaCompras: mapaComprasRouter,
+  relatorios: relatoriosRouter,
+  infraestrutura: infraestruturaRouter,
+  cadastroFiscal: cadastroFiscalRouter,
+  fornecedoresClassificacao: fornecedoresClassificacaoRouter,
+  emailTemplates: emailTemplatesRouter,
   parcial: parcialRouter,
   repasses: repassesRouter,
   admin: adminRouter,
   subscriptions: subscriptionsRouter,
+  contasCliente: contasClienteRouter,
 
   auth: router({
+    /**
+     * Quem sou eu e o que posso ver — é desta resposta que sai a navegação do portal.
+     *
+     * Atenção: **nada de mesclar grupo aqui.** A permissão efetiva (grupo + individual) já vem
+     * resolvida do contexto, no mesmo objeto que o `requirePermission` confere. Era exatamente a
+     * mescla local que existia neste endpoint — e só nele — que criava a divergência: a tela
+     * desenhava os cards do grupo e cada chamada dentro deles voltava FORBIDDEN, porque o
+     * middleware lia a coluna crua.
+     */
     me: publicProcedure.query(async ({ ctx }) => {
       if (!ctx.user) return null;
-      
-      // If user has a groupId, merge group permissions with user permissions
-      if (ctx.user.groupId) {
-        const group = await db.getPermissionGroupById(ctx.user.groupId);
-        if (group) {
-          // Parse both permissions
-          const userPerms = typeof ctx.user.permissions === 'string' 
-            ? JSON.parse(ctx.user.permissions) 
-            : ctx.user.permissions || {};
-          const groupPerms = typeof group.permissions === 'string'
-            ? JSON.parse(group.permissions)
-            : group.permissions || {};
-          
-          // Merge: group permissions as base, user permissions override
-          const mergedPermissions = { ...groupPerms, ...userPerms };
-          
-          return db.sanitizeUser({
-            ...ctx.user,
-            permissions: mergedPermissions
-          });
-        }
-      }
-
       return db.sanitizeUser(ctx.user);
     }),
+
+    /** Contas públicas da demonstração para a tela de login — `null` fora do DEMO_MODE. */
+    demo: publicProcedure.query(() => contasDemoPublicas("portal")),
     
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
@@ -137,20 +266,6 @@ export const appRouter = router({
         // Senha correta → não é ataque; zera o contador (mesmo que a conta esteja pendente/desabilitada).
         loginRateLimit.recordLoginSuccess(input.email);
 
-        if (user.approvalStatus === "pending") {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Sua conta está aguardando aprovação do administrador",
-          });
-        }
-
-        if (user.approvalStatus === "rejected") {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Sua conta foi rejeitada. Entre em contato com o administrador.",
-          });
-        }
-
         if (user.enabled === false) {
           throw new TRPCError({
             code: "FORBIDDEN",
@@ -162,7 +277,11 @@ export const appRouter = router({
         await db.updateUserLastSignIn(user.id);
 
         // Create session token using internal user ID
-        const sessionToken = await sdk.createInternalSessionToken(user.id, user.name || "Usuário");
+        /* `tokenVersion` viaja no cookie: redefinir a senha incrementa o número no banco e todo
+           cookie emitido antes deixa de ser aceito (ver `authenticateRequest`). */
+        const sessionToken = await sdk.createInternalSessionToken(user.id, user.name || "Usuário", {
+          tokenVersion: user.tokenVersion ?? 0,
+        });
         
         const cookieOptions = getSessionCookieOptions(ctx.req);
         ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
@@ -170,28 +289,35 @@ export const appRouter = router({
         return { success: true, user: db.sanitizeUser(user) };
       }),
 
-    // Register new user
-    register: publicProcedure
+    /**
+     * ETAPA 1 do cadastro: valida os dados, guarda a pendência e MANDA O CÓDIGO por e-mail.
+     *
+     * Nenhum usuário é criado aqui — a pendência vive em `sys_cadastro_pendente` até o código ser
+     * confirmado (o porquê está no comentário da tabela, em `drizzle/schema.ts`).
+     */
+    solicitarCadastro: publicProcedure
       .input(z.object({
         name: z.string().min(2),
         email: z.string().email(),
-        password: z.string().min(6),
+        password: z.string(),
         departmentId: z.number().optional(),
       }))
       .mutation(async ({ input }) => {
+        /* Política de senha no shared — a MESMA nas três portas (cadastro, redefinição, perfil). */
+        const problemaSenha = problemaNaSenha(input.password);
+        if (problemaSenha) throw new TRPCError({ code: "BAD_REQUEST", message: problemaSenha });
+
         // Auto-cadastro INTERNO restrito ao domínio corporativo. O portal EXTERNO de
         // clientes/fornecedores terá fluxo próprio (validação por CNPJ na base) — não passa por aqui.
-        const DOMINIO_CORPORATIVO = "opendeskdistribuidora.com.br";
-        const dominio = input.email.split("@").pop()?.toLowerCase() ?? "";
-        if (dominio !== DOMINIO_CORPORATIVO) {
+        const email = normalizarEmail(input.email);
+        if (!ehDominioCorporativo(email)) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: `Cadastro permitido apenas para e-mails @${DOMINIO_CORPORATIVO}.`,
           });
         }
 
-        // Check if email already exists
-        const existingUser = await db.getUserByEmail(input.email);
+        const existingUser = await db.getUserByEmail(email);
         if (existingUser) {
           throw new TRPCError({
             code: "CONFLICT",
@@ -199,34 +325,317 @@ export const appRouter = router({
           });
         }
 
-        // Hash password
-        const passwordHash = await bcrypt.hash(input.password, 10);
+        const agora = Date.now();
+        /* Limpeza de carona — ver `limparCadastrosExpirados`: são poucas linhas e evita um cron. */
+        await limparCadastrosExpirados(agora);
 
-        // Create user with pending status
-        const user = await db.createUser({
+        const envio = avaliarEnvio(await getCadastroPendente(email), agora);
+        if (!envio.pode) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: envio.mensagem });
+        }
+
+        const codigo = gerarCodigo();
+
+        /*
+          GRAVA ANTES DE ENVIAR, de propósito. A ordem inversa (mandar e só então gravar) seria mais
+          gentil num SMTP instável — nada seria consumido numa falha —, mas é justamente ela que
+          abriria o vetor de abuso: como o destinatário é escolhido por quem preenche o formulário,
+          uma rajada de pedidos passaria pela conferência de limite antes de qualquer um deles
+          contar, e a caixa de um colega levaria a rajada inteira. Reservando a vaga primeiro, o
+          teto vale de fato. O custo aceito é que uma falha de SMTP cobra a espera de reenvio.
+        */
+        await salvarCadastroPendente({
+          email,
           name: input.name,
-          email: input.email,
-          passwordHash,
-          departmentId: input.departmentId,
-          approvalStatus: "pending",
+          passwordHash: await bcrypt.hash(input.password, 10),
+          departmentId: input.departmentId ?? null,
+          codigoHash: hashCodigo(email, codigo),
+          expiraEm: expiraEmDe(agora),
+          ultimoEnvioEm: agora,
+          enviosNaJanela: envio.enviosNaJanela,
+          janelaEnvioEm: envio.janelaEnvioEm,
         });
 
-        return { 
-          success: true, 
-          message: "Cadastro realizado com sucesso! Aguarde a aprovação do administrador." 
+        try {
+          await enviarEmail(
+            await mensagemCodigoVerificacao({ para: email, nome: input.name, codigo }),
+          );
+        } catch (erro) {
+          /*
+            Falha de envio DERRUBA o cadastro (ao contrário do `notificarAdmins`, que engole o erro
+            porque notificação é efeito colateral). Dizer "enviamos um código" sem ter enviado
+            deixaria a pessoa olhando para uma caixa de entrada vazia sem saber que houve falha.
+          */
+          console.error("[Cadastro] Falha ao enviar código de verificação:", erro);
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Não foi possível enviar o e-mail com o código. Tente novamente em instantes.",
+          });
+        }
+
+        return { success: true, email };
+      }),
+
+    /**
+     * ETAPA 2 do cadastro: confere o código e cria o usuário.
+     *
+     * A conta nasce ATIVA e já com sessão — a aprovação por admin saiu em set/2026, e quem provou
+     * ter a caixa corporativa e escolheu a própria senha não tem mais nada a esperar.
+     *
+     * Atenção: o que ela recebe de acesso é o **grupo padrão**, se houver um marcado. Sem grupo padrão a
+     * conta entra com permissão vazia (o portal abre sem nenhum painel) e alguém precisa conceder
+     * a dedo — é o aviso que vai para o sino dos admins logo abaixo.
+     */
+    confirmarCadastro: publicProcedure
+      .input(z.object({
+        email: z.string().email(),
+        codigo: z.string(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const email = normalizarEmail(input.email);
+        const pendencia = await getCadastroPendente(email);
+        if (!pendencia) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Não há cadastro aguardando verificação para este e-mail. Comece de novo.",
+          });
+        }
+
+        /* Forma errada não gasta tentativa: é engano de digitação, não chute. */
+        if (!codigoBemFormado(input.codigo)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Informe o código completo." });
+        }
+
+        const decisao = avaliarConfirmacao(
+          pendencia,
+          codigoConfere(email, input.codigo, pendencia.codigoHash),
+          Date.now(),
+        );
+
+        if (!decisao.ok) {
+          if (decisao.motivo === "incorreto") {
+            await registrarTentativa(pendencia.id, pendencia.tentativas);
+          }
+          throw new TRPCError({ code: "BAD_REQUEST", message: decisao.mensagem });
+        }
+
+        /*
+          Grupo padrão, se algum admin marcou um. É o que evita que toda conta nova caia num portal
+          em branco esperando alguém reparar no sino. Falhar aqui não pode derrubar o cadastro: sem
+          grupo padrão, `grupoInicial` devolve null e a conta entra com permissão vazia, que é o
+          comportamento anterior.
+        */
+        const grupo = grupoInicial(await db.getPermissionGroups());
+
+        const user = await db.createUser({
+          name: pendencia.name,
+          email,
+          passwordHash: pendencia.passwordHash,
+          departmentId: pendencia.departmentId ?? undefined,
+          grupo,
+        });
+        await removerCadastroPendente(pendencia.id);
+
+        /*
+          Avisa os admins no sino — agora para CONCEDER PERMISSÃO, não para aprovar. Esse passou a
+          ser o único portão do portal, e é o que o aviso precisa apressar.
+          `notificarAdmins` não lança — se o sino falhar, o cadastro se conclui do mesmo jeito.
+        */
+        await notificarAdmins({
+          title: "Novo usuário verificado",
+          content: grupo
+            ? `${pendencia.name} (${email}) confirmou o e-mail e entrou no portal, no grupo "${grupo.name}". Confira se é o acesso certo para a função dele.`
+            : `${pendencia.name} (${email}) confirmou o e-mail e entrou no portal. Ele ainda não tem permissão para nenhum módulo.`,
+          actionUrl: "/admin/usuarios",
+        });
+
+        /*
+          Entrega a sessão na hora. Quem acabou de provar que tem a caixa e escolheu a própria senha
+          não deve ser devolvido à tela de login para digitar tudo de novo — e não há mais nada a
+          esperar, já que a aprovação saiu.
+        */
+        if (!user) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Conta criada, mas não foi possível entrar. Faça login com seus dados.",
+          });
+        }
+
+        const sessionToken = await sdk.createInternalSessionToken(user.id, user.name || "Usuário", {
+          tokenVersion: user.tokenVersion ?? 0,
+        });
+        ctx.res.cookie(COOKIE_NAME, sessionToken, {
+          ...getSessionCookieOptions(ctx.req),
+          maxAge: ONE_YEAR_MS,
+        });
+
+        return {
+          success: true,
+          message: "Cadastro concluído! Bem-vindo ao portal.",
         };
+      }),
+
+    /**
+     * Pede o link de redefinição de senha.
+     *
+     * ⚠️ **Responde a MESMA coisa sempre** — exista a conta ou não, esteja ela liberada ou não,
+     * tenha o envio passado no teto ou não. Um formulário público que responde diferente para
+     * e-mail existente e inexistente é um **verificador de quem trabalha aqui**: qualquer pessoa
+     * testa endereços e monta a lista.
+     *
+     * 📌 É por isso que nem o "aguarde 60s" sai daqui: essa mensagem só apareceria para conta que
+     * existe, e entregaria a resposta que a neutralidade tenta esconder. O custo é o operador
+     * legítimo não saber por que o segundo e-mail não chegou — aceitável, porque o primeiro chegou.
+     */
+    pedirRecuperacao: publicProcedure
+      .input(z.object({ email: z.string().email() }))
+      .mutation(async ({ input }) => {
+        const email = normalizarEmail(input.email);
+        const agora = Date.now();
+        const neutra = { success: true as const, message: MENSAGEM_NEUTRA };
+
+        await limparTokensSenhaExpirados(agora);
+
+        const user = await db.getUserByEmail(email);
+        /* Conta inexistente, não aprovada ou desabilitada: nada é gravado e nada é enviado. */
+        if (!user || user.enabled === false) return neutra;
+
+        const envio = avaliarEnvioSenha(await getTokenSenhaDoUsuario(user.id), agora);
+        if (!envio.pode) return neutra;
+
+        /*
+          ⚠️ GUARDA DO ENDEREÇO, antes de gravar ou enviar qualquer coisa.
+          Em set/2026 um `PUBLIC_BASE_URL` quebrado na VM fez o link sair carregando host, porta e
+          usuário do SMTP dentro dele — o e-mail chegou bonito, com o segredo dentro, e ninguém
+          recebeu erro. Base inválida agora **impede o envio** e vira aviso no sino, em vez de
+          virar um endereço plausível.
+        */
+        if (!baseUrlUtilizavel(ENV.publicBaseUrl)) {
+          console.error(
+            "[Recuperação] PUBLIC_BASE_URL inválida — envio abortado para não vazar configuração no link.",
+          );
+          await notificarAdmins({
+            title: "Recuperação de senha indisponível",
+            content:
+              "O endereço público do portal (PUBLIC_BASE_URL) está inválido no .env, então o link de redefinição não pode ser montado com segurança. Nenhum e-mail foi enviado. Corrija a variável e reinicie o serviço.",
+            actionUrl: "/admin",
+            type: "system",
+          });
+          return neutra;
+        }
+
+        const token = sortearTokenLongo();
+        await salvarTokenSenha({
+          userId: user.id,
+          tokenHash: hashDeToken(ESCOPO_TOKEN, token),
+          expiraEm: expiraEmSenha(agora),
+          ultimoEnvioEm: agora,
+          enviosNaJanela: envio.enviosNaJanela,
+          janelaEnvioEm: envio.janelaEnvioEm,
+        });
+
+        try {
+          await enviarEmail(
+            await mensagemRecuperacaoSenha({
+              /*
+                O destino e o e-mail CADASTRADO (`user.email`), nunca o texto que foi digitado no
+                formulario. Na pratica os dois coincidem, porque a conta foi encontrada por esse
+                endereco - mas escrever `user.email` torna a garantia estrutural em vez de
+                consequencia: quem pede a redefinicao nao escolhe para onde o link vai, e nenhuma
+                diferenca de caixa ou normalizacao futura pode abrir uma fresta nisso.
+              */
+              para: user.email,
+              nome: user.name || "",
+              link: linkDeRecuperacao(ENV.publicBaseUrl, token),
+            }),
+          );
+        } catch (erro) {
+          /*
+            ⚠️ Aqui a falha NÃO sobe para a tela, ao contrário do cadastro. Dizer "não foi possível
+            enviar" confirmaria que a conta existe — seria o vazamento entrando pela porta dos
+            fundos. Em troca, o problema vai para o log E para o sino dos admins, senão um SMTP
+            quebrado ficaria invisível para todo mundo.
+          */
+          console.error("[Recuperação] Falha ao enviar link de redefinição:", erro);
+          await notificarAdmins({
+            title: "Falha ao enviar e-mail de recuperação de senha",
+            content:
+              "Um usuário pediu redefinição de senha e o envio falhou. Verifique a configuração de SMTP — enquanto isso, ninguém consegue recuperar a senha sozinho.",
+            actionUrl: "/admin/emails",
+            type: "system",
+          });
+        }
+
+        return neutra;
+      }),
+
+    /**
+     * Confere se um link ainda vale, **sem consumi-lo**.
+     *
+     * ⚠️ É `query` (leitura) de propósito, e o consumo mora só no `redefinirSenha`. Filtro de
+     * segurança corporativo e o próprio Outlook **abrem os links do e-mail sozinhos** para
+     * inspecioná-los; se abrir gastasse o token, o antivírus o queimaria antes da pessoa clicar e
+     * ela receberia "link inválido" num e-mail recém-chegado.
+     */
+    validarTokenSenha: publicProcedure
+      .input(z.object({ token: z.string().min(1) }))
+      .query(async ({ input }) => {
+        const linha = await getTokenSenhaPorHash(hashDeToken(ESCOPO_TOKEN, input.token));
+        if (!linha) {
+          return { valido: false, mensagem: "Link inválido. Peça uma nova redefinição." };
+        }
+        const r = avaliarToken(linha, Date.now());
+        return r.ok ? { valido: true, mensagem: null } : { valido: false, mensagem: r.mensagem };
+      }),
+
+    /** Troca a senha usando o link. Consome o token e derruba as sessões abertas. */
+    redefinirSenha: publicProcedure
+      .input(z.object({ token: z.string().min(1), senha: z.string() }))
+      .mutation(async ({ input }) => {
+        const problema = problemaNaSenha(input.senha);
+        if (problema) throw new TRPCError({ code: "BAD_REQUEST", message: problema });
+
+        const linha = await getTokenSenhaPorHash(hashDeToken(ESCOPO_TOKEN, input.token));
+        if (!linha) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Link inválido. Peça uma nova redefinição.",
+          });
+        }
+
+        const decisao = avaliarToken(linha, Date.now());
+        if (!decisao.ok) throw new TRPCError({ code: "BAD_REQUEST", message: decisao.mensagem });
+
+        /* Reivindicação atômica: dois envios simultâneos do formulário leriam o mesmo token livre. */
+        if (!(await consumirTokenSenha(linha.id, Date.now()))) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Este link já foi usado. Peça um novo se precisar trocar a senha de novo.",
+          });
+        }
+
+        const user = await db.getUserById(linha.userId);
+        if (!user) throw new TRPCError({ code: "NOT_FOUND", message: "Conta não encontrada." });
+
+        await db.updateUserPassword(user.id, await bcrypt.hash(input.senha, 10));
+        /* Derruba TODOS os cookies dele: a redefinição costuma ser resposta a acesso indevido. */
+        await derrubarSessoesDoUsuario(user.id);
+
+        try {
+          await enviarEmail(
+            await mensagemSenhaAlterada({ para: user.email, nome: user.name || "" }),
+          );
+        } catch (erro) {
+          /* A senha JÁ trocou; falhar agora obrigaria a pessoa a repetir algo que deu certo. */
+          console.error("[Recuperação] Falha ao avisar sobre a troca de senha:", erro);
+        }
+
+        return { success: true, message: "Senha alterada! Entre com a nova senha." };
       }),
   }),
 
   // ============ USER MANAGEMENT (Admin) ============
   userManagement: router({
-    listPending: protectedProcedure.query(async ({ ctx }) => {
-      if (ctx.user.role !== "admin") {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-      }
-      return (await db.getPendingUsers()).map(db.sanitizeUser);
-    }),
-
     listAll: protectedProcedure.query(async ({ ctx }) => {
       if (ctx.user.role !== "admin") {
         throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
@@ -238,7 +647,7 @@ export const appRouter = router({
       .input(z.object({
         name: z.string().min(2),
         email: z.string().email(),
-        password: z.string().min(6),
+        password: z.string(),
         departmentId: z.number().optional(),
         groupId: z.number().optional(),
         role: z.enum(["user", "admin"]).default("user"),
@@ -247,6 +656,15 @@ export const appRouter = router({
         if (ctx.user.role !== "admin") {
           throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
         }
+
+        /*
+          A MESMA política de senha das outras portas. Este endpoint era a QUARTA porta e pedia só
+          `min(6)`: um admin criando conta para alguém gravava "OpenDesk2026" sem nenhum aviso, e a
+          senha fraca nasce justamente na conta que outra pessoa vai usar. Porta que contorna a
+          regra é a porta que todo mundo acaba usando.
+        */
+        const problemaSenha = problemaNaSenha(input.password);
+        if (problemaSenha) throw new TRPCError({ code: "BAD_REQUEST", message: problemaSenha });
 
         // Check if email already exists
         const existingUser = await db.getUserByEmail(input.email);
@@ -260,36 +678,24 @@ export const appRouter = router({
         // Hash password
         const passwordHash = await bcrypt.hash(input.password, 10);
 
-        // Create user with approved status (admin-created users are auto-approved)
+        /*
+          Grupo escolhido pelo admin; sem escolha, o grupo padrão. As permissões viajam junto com o
+          id porque `createUser` recebe o grupo inteiro — antes só o `groupId` era gravado, e o
+          usuário nascia dentro do grupo com `permissions = []`: a tela de Usuários mostrava o nome
+          do grupo na linha dele e o portal abria vazio.
+        */
+        const grupo = grupoInicial(await db.getPermissionGroups(), input.groupId);
+
         const user = await db.createUser({
           name: input.name,
           email: input.email,
           passwordHash,
           departmentId: input.departmentId,
-          groupId: input.groupId,
+          grupo,
           role: input.role,
-          approvalStatus: "approved",
         });
 
-        return user;
-      }),
-
-    approve: protectedProcedure
-      .input(z.object({ userId: z.number() }))
-      .mutation(async ({ ctx, input }) => {
-        if (ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-        }
-        return db.sanitizeUser(await db.updateUserApprovalStatus(input.userId, "approved"));
-      }),
-
-    reject: protectedProcedure
-      .input(z.object({ userId: z.number() }))
-      .mutation(async ({ ctx, input }) => {
-        if (ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-        }
-        return db.sanitizeUser(await db.updateUserApprovalStatus(input.userId, "rejected"));
+        return db.sanitizeUser(user);
       }),
 
     updateRole: protectedProcedure
@@ -345,20 +751,6 @@ export const appRouter = router({
         }));
       }),
 
-    resetPassword: protectedProcedure
-      .input(z.object({
-        userId: z.number(),
-        newPassword: z.string().min(6),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        if (ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-        }
-
-        const passwordHash = await bcrypt.hash(input.newPassword, 10);
-        return db.sanitizeUser(await db.updateUserPassword(input.userId, passwordHash));
-      }),
-
     toggleEnabled: protectedProcedure
       .input(z.object({
         userId: z.number(),
@@ -403,6 +795,11 @@ export const appRouter = router({
         priority: z.string().optional(),
         departmentId: z.number().optional(),
         search: z.string().optional(),
+        /* Filtros multi-seleção derivados do registro — ver `filtrosChamadoSchema`. */
+        filtros: filtrosChamadoSchema,
+        intervalo: z
+          .object({ de: z.number().nullable(), ate: z.number().nullable() })
+          .optional(),
       }).optional())
       .query(async ({ ctx, input }) => {
         // Admins see all tickets
@@ -425,15 +822,25 @@ export const appRouter = router({
     getById: protectedProcedure
       .use(requirePermission(MODULES.SUPORTE, ACTIONS.READ))
       .input(z.object({ id: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ ctx, input }) => {
+        /*
+          A permissão de Suporte diz que a pessoa trabalha com chamado; ela NÃO diz de quem é o
+          chamado. A listagem sempre recortou por grupo, mas a busca por id entregava qualquer um —
+          bastava pedir `id: 1, 2, 3…`.
+        */
+        await exigirAcessoAoChamado(ctx.user, input.id);
         return await db.getTicketById(input.id);
       }),
 
     getByTicketId: protectedProcedure
       .use(requirePermission(MODULES.SUPORTE, ACTIONS.READ))
       .input(z.object({ ticketId: z.string() }))
-      .query(async ({ input }) => {
-        return await db.getTicketByTicketId(input.ticketId);
+      .query(async ({ ctx, input }) => {
+        /* Mesma regra da busca por id — aqui o identificador é o código visível (`CH-1234`). */
+        const chamado = await db.getTicketByTicketId(input.ticketId);
+        if (!chamado) return null;
+        await exigirAcessoAoChamado(ctx.user, chamado.id);
+        return chamado;
       }),
 
     create: protectedProcedure
@@ -443,7 +850,9 @@ export const appRouter = router({
         description: z.string().min(1),
         category: z.enum(["Técnico", "Acesso", "Funcionalidade", "Dúvida", "Outro"]),
         priority: z.enum(["Baixa", "Média", "Alta", "Crítica"]),
-        departmentId: z.number().optional(),
+        /* Sem `departmentId` de propósito (nov/2026): o setor do chamado é o de QUEM ABRE, lido do
+           cadastro abaixo. Escolhido na tela, ele virava o destino ("TI", porque é para lá que vai
+           todo chamado) e o "Por setor" dos indicadores media o atendente, não quem pede. */
         assignedToId: z.number().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
@@ -457,6 +866,17 @@ export const appRouter = router({
               message: `Você possui ${pendingTickets.length} chamado(s) aguardando sua validação para encerramento. Finalize-os antes de abrir um novo chamado.`,
             });
           }
+        }
+
+        /* Atribuir é TRIAGEM: só quem pode editar chamado escolhe o responsável na abertura — a
+           mesma regra que decide se o campo aparece na modal. Aqui não é redundância: sem esta
+           linha, a permissão viveria só no cliente e qualquer chamada direta à API escolheria o
+           responsável de um chamado alheio. */
+        if (input.assignedToId != null && !hasPermission(ctx.user, MODULES.SUPORTE, ACTIONS.UPDATE)) {
+          throw new TRPCError({
+            code: 'FORBIDDEN',
+            message: 'Você não tem permissão para atribuir o responsável de um chamado.',
+          });
         }
 
         const nextNumber = await db.getNextTicketNumber();
@@ -480,7 +900,10 @@ export const appRouter = router({
           description: sanitizedDescription,
           category: input.category,
           priority: input.priority,
-          departmentId: input.departmentId,
+          /* `ctx.user` vem do banco a cada requisição, então é o setor ATUAL do cadastro. Sem setor
+             no cadastro o chamado nasce sem setor — barrar a abertura por isso fecharia o canal de
+             socorro por uma pendência de cadastro que não é de quem pede. */
+          departmentId: ctx.user.departmentId ?? null,
           status: "Novos",
           createdById: ctx.user.id,
           createdByName: ctx.user.name || "Usuário",
@@ -532,7 +955,8 @@ export const appRouter = router({
         category: z.enum(["Técnico", "Acesso", "Funcionalidade", "Dúvida", "Outro"]).optional(),
         priority: z.enum(["Baixa", "Média", "Alta", "Crítica"]).optional(),
         status: z.enum(["Novos", "Em Andamento", "Pendente Cliente", "Em Análise", "Pendente ERP", "Resolvido / Aguardando Validação", "Concluído"]).optional(),
-        departmentId: z.number().nullable().optional(),
+        /* O setor não é editável: é o do solicitante, gravado na abertura (ver `create`). Setor
+           errado se corrige no CADASTRO da pessoa, não no chamado. */
         assignedToId: z.number().nullable().optional(),
         assignedToName: z.string().nullable().optional(),
         order: z.number().optional(),
@@ -548,13 +972,16 @@ export const appRouter = router({
         const now = Date.now();
         const isAdmin = ctx.user.role === 'admin';
         const isTicketCreator = oldTicket.createdById === ctx.user.id;
+        const autoAtendimento = ehAutoAtendimento(oldTicket);
 
-        // Regra de permissão: Admin não pode concluir chamados
-        if (isAdmin && input.status === 'Concluído') {
-          throw new TRPCError({
-            code: 'FORBIDDEN',
-            message: 'Administradores não podem concluir chamados. Altere o status para "Resolvido / Aguardando Validação" e aguarde a validação do solicitante.',
-          });
+        /*
+          AUTO-ATENDIMENTO (criador = responsável): "resolvido" JÁ é o fim — não há terceiro para
+          validar. A coerção fica AQUI, no servidor, para valer também no kanban e em chamada
+          direta à API; a regra em si é pura e testada (`statusAoResolver`).
+        */
+        if (input.status === 'Resolvido / Aguardando Validação' && autoAtendimento) {
+          input.status = statusAoResolver(oldTicket);
+          updateData.status = input.status;
         }
 
         // Regra de permissão: Usuário comum não pode alterar para 'Resolvido / Aguardando Validação'
@@ -565,16 +992,27 @@ export const appRouter = router({
           });
         }
 
-        // Regra de permissão: Somente o solicitante pode concluir o chamado
-        if (!isAdmin && input.status === 'Concluído' && !isTicketCreator) {
+        /*
+          Quem conclui é o SOLICITANTE — admin incluído.
+          ⚠️ A regra antiga era "admin não pode concluir", com a intenção certa (o atendente não
+          fecha em nome de quem pediu) mas a formulação errada: chamado aberto POR um admin não
+          podia ser concluído por ninguém, nem por ele. Ficava preso em "Resolvido / Aguardando
+          Validação" para sempre, cutucando no aviso de pendências.
+        */
+        if (input.status === 'Concluído' && !podeConcluir(oldTicket, ctx.user.id)) {
           throw new TRPCError({
             code: 'FORBIDDEN',
             message: 'Somente o solicitante do chamado pode concluí-lo.',
           });
         }
 
-        // Regra: Usuário só pode concluir quando status for 'Resolvido / Aguardando Validação'
-        if (!isAdmin && input.status === 'Concluído' && oldTicket.status !== 'Resolvido / Aguardando Validação') {
+        /* No auto-atendimento o chamado vai de qualquer status direto para "Concluído" (é o
+           próprio atendente encerrando); no fluxo normal, concluir é validar uma resolução. */
+        if (
+          input.status === 'Concluído' &&
+          !autoAtendimento &&
+          oldTicket.status !== 'Resolvido / Aguardando Validação'
+        ) {
           throw new TRPCError({
             code: 'BAD_REQUEST',
             message: 'O chamado precisa estar com status "Resolvido / Aguardando Validação" para ser concluído.',
@@ -583,8 +1021,13 @@ export const appRouter = router({
 
         // Track changes for activity feed
         if (input.status && input.status !== oldTicket.status) {
-          // Clear waitingForDepartment when ticket is resolved or closed
-          if (input.status === 'Em Análise' || input.status === 'Pendente ERP') {
+          /*
+            Status que não comporta "aguardando retorno" zera as colunas de aguardo.
+            ⚠️ O comentário antigo aqui dizia "when ticket is resolved or closed" e a condição
+            listava justamente os OUTROS dois status — "Concluído" nunca limpava, e o selo
+            pulsante de "Aguardando <setor>" sobrevivia ao encerramento do chamado.
+          */
+          if (!statusComportaAguardo(input.status)) {
             (updateData as any).waitingForDepartment = null;
             (updateData as any).lastRespondentRole = null;
             (updateData as any).lastRespondentId = null;
@@ -620,6 +1063,33 @@ export const appRouter = router({
           }
         }
 
+        /*
+          CATEGORIA (nov/2026): só admin corrige — é triagem, adequar a categoria ao que a
+          solicitação de fato pede. A regra mora AQUI, não só na tela: o endpoint exige apenas
+          `suporte` + Editar, então sem esta checagem qualquer editor de chamado mudaria a
+          categoria por chamada direta, e ela alimenta os filtros e o "por categoria" dos
+          Indicadores.
+        */
+        const mudouCategoria = input.category !== undefined && input.category !== oldTicket.category;
+        if (mudouCategoria && !isAdmin) {
+          throw new TRPCError({
+            code: 'FORBIDDEN',
+            message: 'Somente administradores podem alterar a categoria do chamado.',
+          });
+        }
+        if (mudouCategoria) {
+          await db.createActivity({
+            ticketId: id,
+            type: "category_change",
+            authorId: ctx.user.id,
+            authorName: ctx.user.name || "Usuário",
+            oldValue: oldTicket.category,
+            newValue: input.category!,
+            description: `Categoria alterada de "${oldTicket.category}" para "${input.category}"`,
+            createdAt: now,
+          });
+        }
+
         if (input.priority && input.priority !== oldTicket.priority) {
           await db.createActivity({
             ticketId: id,
@@ -629,21 +1099,6 @@ export const appRouter = router({
             oldValue: oldTicket.priority,
             newValue: input.priority,
             description: `Prioridade alterada de "${oldTicket.priority}" para "${input.priority}"`,
-            createdAt: now,
-          });
-        }
-
-        if (input.departmentId !== undefined && input.departmentId !== oldTicket.departmentId) {
-          const oldDept = oldTicket.departmentId ? await db.getDepartmentById(oldTicket.departmentId) : null;
-          const newDept = input.departmentId ? await db.getDepartmentById(input.departmentId) : null;
-          await db.createActivity({
-            ticketId: id,
-            type: "sector_change",
-            authorId: ctx.user.id,
-            authorName: ctx.user.name || "Usuário",
-            oldValue: oldDept?.name || "Sem setor",
-            newValue: newDept?.name || "Sem setor",
-            description: `Setor alterado de "${oldDept?.name || "Sem setor"}" para "${newDept?.name || "Sem setor"}"`,
             createdAt: now,
           });
         }
@@ -678,7 +1133,17 @@ export const appRouter = router({
           }
         }
 
-        return await db.updateTicket(id, updateData);
+        const atualizado = await db.updateTicket(id, updateData);
+
+        /* A avaliação guarda uma CÓPIA da categoria (`ticketCategory`), e é ela que o filtro de
+           categoria da aba Avaliações lê. Corrigir a categoria é corrigir uma classificação
+           errada, não um fato novo: sem acompanhar, o chamado apareceria numa categoria nos
+           Indicadores e em outra nas Avaliações. */
+        if (mudouCategoria) {
+          await db.atualizarCategoriaDasAvaliacoes(id, input.category!);
+        }
+
+        return atualizado;
       }),
 
     delete: protectedProcedure
@@ -716,6 +1181,15 @@ export const appRouter = router({
         // Somente o solicitante pode avaliar
         if (ticket.createdById !== ctx.user.id) {
           throw new TRPCError({ code: 'FORBIDDEN', message: 'Somente o solicitante pode avaliar o chamado.' });
+        }
+
+        /* Auto-atendimento não é avaliado: a nota que a pessoa desse a si mesma entraria na
+           "nota por atendente" dos indicadores como se fosse a opinião de um solicitante. */
+        if (!exigeAvaliacao(ticket)) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: 'Chamado de auto-atendimento não passa por avaliação.',
+          });
         }
 
         // Só pode avaliar se status for 'Resolvido / Aguardando Validação'
@@ -782,50 +1256,56 @@ export const appRouter = router({
     // Listar avaliações (somente admin) - sem dados pessoais do avaliador
     list: protectedProcedure
       .input(z.object({
-        period: z.enum(['7d', '30d', '90d', 'all']).optional().default('30d'),
+        intervalo: intervaloSchema,
         sectorId: z.number().optional(),
         rating: z.number().min(1).max(5).optional(),
         category: z.string().optional(),
         assignedToId: z.number().optional(),
       }).optional())
-      .query(async ({ ctx, input }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Acesso restrito a administradores.' });
-        }
+      .use(requirePermission(MODULES.SUPORTE_INDICADORES, ACTIONS.READ))
+      .query(async ({ input }) => {
         return await db.listTicketEvaluations(input ?? {});
       }),
 
     // Indicadores gerenciais (somente admin)
-    stats: protectedProcedure.query(async ({ ctx }) => {
-      if (ctx.user.role !== 'admin') {
-        throw new TRPCError({ code: 'FORBIDDEN', message: 'Acesso restrito a administradores.' });
-      }
-      return await db.getTicketEvaluationStats();
-    }),
+    stats: protectedProcedure
+      .use(requirePermission(MODULES.SUPORTE_INDICADORES, ACTIONS.READ))
+      .input(z.object({ intervalo: intervaloSchema }).optional())
+      .query(async ({ input }) => {
+        return await db.getTicketEvaluationStats(input?.intervalo);
+      }),
 
     // Buscar chamados pendentes de avaliacao do usuario
     getPendingForUser: protectedProcedure.query(async ({ ctx }) => {
       return await db.getTicketsPendingEvaluationForUser(ctx.user.id);
     }),
 
+    /** Nota + nº de comentários por ATENDENTE — o que a aba precisava para servir a gestão. */
+    porAtendente: protectedProcedure
+      .use(requirePermission(MODULES.SUPORTE_INDICADORES, ACTIONS.READ))
+      .input(z.object({ intervalo: intervaloSchema }).optional())
+      .query(async ({ input }) => {
+        return await getAvaliacoesPorAtendente(input?.intervalo);
+      }),
+
     byWeekAndSector: protectedProcedure
       .input(z.object({
         startDate: z.date().optional(),
         endDate: z.date().optional(),
       }).optional())
-      .query(async ({ ctx, input }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Acesso restrito a administradores.' });
-        }
+      .use(requirePermission(MODULES.SUPORTE_INDICADORES, ACTIONS.READ))
+      .query(async ({ input }) => {
         return await db.getEvaluationsByWeekAndSector(input?.startDate, input?.endDate);
       }),
   }),
 
   // ============ COMMENTS ============
   comments: router({
+    /* Mesma guarda dos anexos: a conversa do chamado é do chamado, não de quem tem sessão. */
     list: protectedProcedure
       .input(z.object({ ticketId: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ ctx, input }) => {
+        await exigirAcessoAoChamado(ctx.user, input.ticketId);
         return await db.getCommentsByTicketId(input.ticketId);
       }),
 
@@ -834,9 +1314,53 @@ export const appRouter = router({
         ticketId: z.number(),
         content: z.string().min(1),
         mentions: z.array(z.number()).optional(),
+        /**
+         * Imagens JÁ enviadas ao storage, que nascem presas a este comentário.
+         *
+         * Chegam prontas (o upload acontece antes, no cliente) para o comentário e as imagens
+         * virarem UMA operação: se a mutation falhar, não sobra anexo apontando para comentário
+         * nenhum; se o upload falhar, não sobra comentário prometendo uma imagem que não existe.
+         */
+        imagens: z
+          .array(
+            z.object({
+              fileName: z.string().min(1),
+              /* Sem `fileUrl`: a URL sai da chave, no servidor (ver `arquivoDaPasta`). */
+              fileKey: z.string().min(1),
+              mimeType: z.string(),
+              fileSize: z.number().int().nonnegative(),
+            }),
+          )
+          .max(MAX_IMAGENS_POR_COMENTARIO)
+          .optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        /* Comentar num chamado exige poder VER o chamado — senão dá para escrever (e anexar
+           imagem) dentro do chamado de qualquer setor, só sabendo o id. */
+        await exigirAcessoAoChamado(ctx.user, input.ticketId);
+
         const now = Date.now();
+
+        /* O tipo é revalidado AQUI, não só no navegador: o cliente escolhe o que mostrar, o
+           servidor escolhe o que grava. Um `image/svg+xml` chegando por chamada direta seria
+           script rodando no domínio do portal quando alguém abrisse o anexo. */
+        const recusada = (input.imagens ?? []).find(
+          (img) => motivoParaRecusar({ mime: img.mimeType, tamanho: img.fileSize }) != null,
+        );
+        if (recusada) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: motivoParaRecusar({ mime: recusada.mimeType, tamanho: recusada.fileSize })!,
+          });
+        }
+        /* Antes de gravar o comentário: chave de outro chamado (ou inventada) recusa a operação
+           inteira, e nada fica pela metade. */
+        const imagens = await Promise.all(
+          (input.imagens ?? []).map(async (img) => ({
+            ...img,
+            ...(await arquivoDaPasta(img.fileKey, `tickets/${input.ticketId}`)),
+          })),
+        );
 
         const comment = await db.createComment({
           ticketId: input.ticketId,
@@ -845,6 +1369,23 @@ export const appRouter = router({
           content: input.content,
           createdAt: now,
         });
+
+        if (comment && imagens.length) {
+          for (const imagem of imagens) {
+            await db.createAttachment({
+              ticketId: input.ticketId,
+              commentId: comment.id,
+              fileName: imagem.fileName,
+              fileUrl: imagem.fileUrl,
+              fileKey: imagem.fileKey,
+              mimeType: imagem.mimeType,
+              fileSize: imagem.fileSize,
+              uploadedById: ctx.user.id,
+              uploadedByName: ctx.user.name || "Usuário",
+              createdAt: now,
+            });
+          }
+        }
 
         // Create activity for comment
         await db.createActivity({
@@ -885,12 +1426,20 @@ export const appRouter = router({
               waitingForDepartment = 'Suporte/TI';
             }
 
-            await db.updateTicket(ticket.id, {
-              waitingForDepartment,
-              lastRespondentRole: ctx.user.role as 'admin' | 'user',
-              lastRespondentId: ctx.user.id,
-              lastRespondentName: ctx.user.name || 'Usuário',
-            } as any);
+            /*
+              Comentar num chamado que já saiu do pingue-pongue (concluído, em análise, pendente
+              ERP) NÃO rearma o aguardo: o comentário ali é registro, não cobrança. Sem esta
+              guarda, um "Feito" escrito depois do encerramento gravava de novo o setor que já
+              tinha sido limpo — e a coluna voltava suja num chamado morto.
+            */
+            if (statusComportaAguardo(ticket.status)) {
+              await db.updateTicket(ticket.id, {
+                waitingForDepartment,
+                lastRespondentRole: ctx.user.role as 'admin' | 'user',
+                lastRespondentId: ctx.user.id,
+                lastRespondentName: ctx.user.name || 'Usuário',
+              } as any);
+            }
             // If comment is from admin and ticket was created by user, notify the user
             if (ctx.user.role === 'admin' && ticket.createdById !== ctx.user.id) {
               await db.createNotification({
@@ -952,6 +1501,10 @@ export const appRouter = router({
           throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem deletar comentarios' });
         }
 
+        /* As imagens saem com o comentário — senão ficariam órfãs: invisíveis na tela (nenhum
+           comentário as reivindica) e ainda presentes na tabela e no backup. */
+        await db.deleteAttachmentsByCommentId(input.commentId);
+
         const success = await db.deleteComment(input.commentId);
         if (!success) {
           throw new TRPCError({ code: 'NOT_FOUND', message: 'Comentario nao encontrado' });
@@ -972,9 +1525,16 @@ export const appRouter = router({
 
   // ============ ATTACHMENTS ============
   attachments: router({
+    /*
+      Atenção: todo endpoint daqui confere o acesso ao CHAMADO, não só a sessão.
+      Este `list` era aberto a qualquer pessoa logada e devolvia a `fileUrl` de cada anexo —
+      bastava varrer `ticketId: 1, 2, 3…` para juntar a URL de todo arquivo do portal. Num helpdesk
+      de distribuidora, anexo de chamado é print de nota, de folha e de tela do ERP.
+    */
     list: protectedProcedure
       .input(z.object({ ticketId: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ ctx, input }) => {
+        await exigirAcessoAoChamado(ctx.user, input.ticketId);
         return await db.getAttachmentsByTicketId(input.ticketId);
       }),
 
@@ -982,17 +1542,18 @@ export const appRouter = router({
       .input(z.object({
         ticketId: z.number(),
         fileName: z.string(),
-        fileUrl: z.string(),
+        /* Só a chave que o upload emitiu para ESTE chamado; a URL sai dela, no servidor. */
         fileKey: z.string(),
         mimeType: z.string().optional(),
         fileSize: z.number().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        await exigirAcessoAoChamado(ctx.user, input.ticketId);
+        const arquivo = await arquivoDaPasta(input.fileKey, `tickets/${input.ticketId}`);
         return await db.createAttachment({
           ticketId: input.ticketId,
           fileName: input.fileName,
-          fileUrl: input.fileUrl,
-          fileKey: input.fileKey,
+          ...arquivo,
           mimeType: input.mimeType || null,
           fileSize: input.fileSize || null,
           uploadedById: ctx.user.id,
@@ -1003,18 +1564,38 @@ export const appRouter = router({
 
     delete: protectedProcedure
       .input(z.object({ id: z.number() }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ ctx, input }) => {
+        /* O id aqui é do ANEXO: o chamado dele sai do banco, nunca do que o cliente mandou. */
+        const anexo = await db.getAttachmentById(input.id);
+        if (!anexo) return false;
+        await exigirAcessoAoChamado(ctx.user, anexo.ticketId);
         return await db.deleteAttachment(input.id);
       }),
   }),
 
   // ============ ANNOUNCEMENTS ============
   announcements: router({
-    list: protectedProcedure.query(async () => {
-      return await db.getActiveAnnouncements();
+    /*
+      Ler e marcar como lido é de todo usuário; CRIAR, EDITAR e EXCLUIR é de admin.
+      Atenção: os três eram `protectedProcedure` puro, e a tela `/admin/comunicados` só exige
+      sessão (o padrão de `/admin/*` é checar por ENDPOINT) — ou seja, não havia checagem de admin
+      em lugar nenhum e qualquer funcionário publicava, editava ou apagava o aviso que aparece no
+      portal inteiro. O projeto já tinha o `adminProcedure`; estes três é que ficaram de fora.
+    */
+    /* Cada comunicado vem com `lido` do usuário DA SESSÃO — é o que decide se o aviso pulsa. */
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return await db.getActiveAnnouncementsForUser(ctx.user.id);
     }),
 
-    create: protectedProcedure
+    /** Registra a primeira abertura: o aviso continua na lista até expirar, mas para de pulsar. */
+    marcarLido: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await db.markAnnouncementRead(input.id, ctx.user.id);
+        return { success: true };
+      }),
+
+    create: adminProcedure
       .input(z.object({
         title: z.string().min(1),
         content: z.string().optional(),
@@ -1033,7 +1614,7 @@ export const appRouter = router({
         });
       }),
 
-    update: protectedProcedure
+    update: adminProcedure
       .input(z.object({
         id: z.number(),
         title: z.string().optional(),
@@ -1047,9 +1628,12 @@ export const appRouter = router({
         return await db.updateAnnouncement(id, data);
       }),
 
-    delete: protectedProcedure
+    delete: adminProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input }) => {
+        /* As leituras saem junto — senão sobrariam apontando para um comunicado inexistente, e um
+           id reaproveitado no futuro nasceria "já lido" para quem nunca o viu. */
+        await db.deleteAnnouncementReads(input.id);
         return await db.deleteAnnouncement(input.id);
       }),
   }),
@@ -1373,14 +1957,22 @@ export const appRouter = router({
   }),
 
   // ============ PROJECT PHASES ============
+  /*
+    Atenção: os quatro namespaces a seguir (fases, comentários, feed e colunas do kanban) são o
+    módulo Desenvolvimento e NÃO exigiam nada além de estar logado, enquanto a tela `/desenvolvimento`
+    exige `MODULES.DESENVOLVIMENTO`. A permissão parecia valer e não valia: qualquer funcionário lia
+    e escrevia fase e comentário de qualquer projeto chamando a API direto.
+  */
   projectPhases: router({
     listByProject: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.READ))
       .input(z.object({ projectId: z.number() }))
       .query(async ({ input }) => {
         return await db.getPhasesByProjectId(input.projectId);
       }),
 
     create: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.UPDATE))
       .input(z.object({
         projectId: z.number(),
         name: z.string().min(1),
@@ -1444,6 +2036,7 @@ export const appRouter = router({
       }),
 
     update: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.UPDATE))
       .input(z.object({
         id: z.number(),
         projectId: z.number(),
@@ -1514,6 +2107,7 @@ export const appRouter = router({
       }),
 
     delete: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.UPDATE))
       .input(z.object({ 
         id: z.number(),
         projectId: z.number(),
@@ -1558,12 +2152,14 @@ export const appRouter = router({
   // ============ PROJECT COMMENTS ============
   projectComments: router({
     listByProject: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.READ))
       .input(z.object({ projectId: z.number() }))
       .query(async ({ input }) => {
         return await db.getProjectComments(input.projectId);
       }),
 
     create: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.UPDATE))
       .input(z.object({
         projectId: z.number(),
         content: z.string().min(1),
@@ -1613,6 +2209,7 @@ export const appRouter = router({
       }),
 
     delete: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.UPDATE))
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input }) => {
         return await db.deleteProjectComment(input.id);
@@ -1633,7 +2230,7 @@ export const appRouter = router({
       .input(z.object({
         projectId: z.number(),
         fileName: z.string().min(1),
-        fileUrl: z.string().min(1),
+        /* Só a chave que o upload emitiu para ESTE projeto; a URL sai dela, no servidor. */
         fileKey: z.string().min(1),
         mimeType: z.string().optional(),
         fileSize: z.number().optional(),
@@ -1641,11 +2238,11 @@ export const appRouter = router({
         description: z.string().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        const arquivo = await arquivoDaPasta(input.fileKey, `projects/${input.projectId}`);
         const attachment = await db.createProjectAttachment({
           projectId: input.projectId,
           fileName: input.fileName,
-          fileUrl: input.fileUrl,
-          fileKey: input.fileKey,
+          ...arquivo,
           mimeType: input.mimeType || null,
           fileSize: input.fileSize || null,
           category: input.category,
@@ -1971,7 +2568,9 @@ export const appRouter = router({
           });
         }
         
-        return await db.createPermissionGroup(input);
+        const criado = await db.createPermissionGroup(input);
+        invalidarCacheDeGrupos();
+        return criado;
       }),
 
     update: protectedProcedure
@@ -2000,13 +2599,15 @@ export const appRouter = router({
         }
         
         const updatedGroup = await db.updatePermissionGroup(input.id, input);
-        
-        // Sincroniza todos os usuarios do grupo com as novas permissoes
-        if (updatedGroup) {
-          const syncedCount = await db.syncAllUsersInGroup(input.id);
-          console.log(`[Sync] Atualizadas permissoes de ${syncedCount} usuarios do grupo ${input.id}`);
-        }
-        
+
+        /*
+          Não há mais o que "sincronizar": o grupo é referência viva, então a edição já vale para
+          todo mundo que está nele. O que existia aqui era um UPDATE que copiava as permissões do
+          grupo por cima da linha de cada membro — e era ele que apagava o acesso concedido a dedo.
+          Só o cache precisa cair, senão a mudança demoraria o TTL para aparecer.
+        */
+        invalidarCacheDeGrupos();
+
         return updatedGroup;
       }),
 
@@ -2023,7 +2624,33 @@ export const appRouter = router({
           });
         }
         
-        return await db.deletePermissionGroup(input.id);
+        const removido = await db.deletePermissionGroup(input.id);
+        invalidarCacheDeGrupos();
+        return removido;
+      }),
+
+    /**
+     * Marca (ou desmarca) o grupo que usuários novos herdam.
+     *
+     * Endpoint próprio, e não um `update` com o payload inteiro, porque a decisão é de uma tecla só
+     * e não deveria exigir reenviar as permissões do grupo — reenviá-las abriria a chance de
+     * sobrescrever com uma versão velha da tela o que outro admin acabou de mudar.
+     *
+     * `id: null` tira o padrão de todo mundo. É a saída para quem ligou a automação e quer voltar a
+     * conceder acesso a dedo; sem ela, a única forma de desligar seria excluir o grupo.
+     */
+    definirPadrao: protectedProcedure
+      .input(z.object({ id: z.number().nullable() }))
+      .mutation(async ({ ctx, input }) => {
+        if (ctx.user?.role !== 'admin') {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Apenas administradores podem definir o grupo padrão",
+          });
+        }
+        const padrao = await db.definirGrupoPadrao(input.id);
+        invalidarCacheDeGrupos();
+        return padrao;
       }),
 
     getUsersByGroup: protectedProcedure
@@ -2037,7 +2664,9 @@ export const appRouter = router({
             message: 'Apenas administradores podem visualizar usuarios',
           });
         }
-        return await db.getUsersByGroup(input.groupId);
+        /* Tela de grupos: mostra TODO mundo do grupo (desabilitado incluído, é gestão), mas
+           sanitizado — `getUsersByGroup` faz `select()` e traria o `passwordHash` junto. */
+        return (await db.getUsersByGroup(input.groupId)).map(db.sanitizeUser);
       }),
 
     countUsersByGroup: protectedProcedure
@@ -2055,26 +2684,13 @@ export const appRouter = router({
         return users.length;
       }),
 
-    syncGroupUsers: protectedProcedure
-      .input(z.object({
-        groupId: z.number(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        if (ctx.user?.role !== 'admin') {
-          throw new TRPCError({
-            code: 'FORBIDDEN',
-            message: 'Apenas administradores podem sincronizar usuarios',
-          });
-        }
-        
-        const syncedCount = await db.syncAllUsersInGroup(input.groupId);
-        return { syncedCount, message: `${syncedCount} usuarios sincronizados com sucesso` };
-      }),
   }),
 
   users: router({
+    /* Seletores do portal inteiro (solicitante de chamado, responsável de projeto, menção,
+       destinatário). `getUsuariosAtivos` já exclui desabilitado E não devolve nada secreto. */
     list: protectedProcedure.query(async () => {
-      return await db.getApprovedUsers();
+      return await db.getUsuariosAtivos();
     }),
 
     updatePermissions: protectedProcedure
@@ -2095,8 +2711,24 @@ export const appRouter = router({
             message: "Apenas administradores podem alterar permissões",
           });
         }
-        
-        return await db.updateUserPermissionsGranular(input.userId, input.permissions);
+
+        /*
+          A tela manda a permissão EFETIVA (o que a pessoa pode, venha do grupo ou não) e aqui
+          guarda-se só o **excedente** sobre o grupo.
+
+          A subtração é feita no SERVIDOR, e não confiando no que o cliente mandar: gravar o
+          conjunto inteiro congelaria o grupo no instante do salvamento — tirar um módulo do grupo
+          depois não tiraria de ninguém, porque a cópia individual seguiria concedendo, e o admin
+          revogaria o acesso achando que revogou.
+        */
+        const alvo = await db.getUserById(input.userId);
+        const grupo = alvo?.groupId ? await db.getPermissionGroupById(alvo.groupId) : null;
+        const delta = subtrairPermissoes(
+          parsePermissions(input.permissions),
+          parsePermissions(grupo?.permissions),
+        );
+
+        return db.sanitizeUser(await db.updateUserPermissionsGranular(input.userId, delta as any));
       }),
 
     assignGroup: protectedProcedure
@@ -2113,16 +2745,8 @@ export const appRouter = router({
           });
         }
         
-        const updatedUser = await db.assignGroupToUser(input.userId, input.groupId);
-        
-        // Sincroniza permissoes do usuario com seu novo grupo
-        if (updatedUser && input.groupId) {
-          const syncedUser = await db.syncUserPermissionsFromGroup(input.userId);
-          console.log(`[Sync] Sincronizadas permissoes do usuario ${input.userId} com grupo ${input.groupId}`);
-          return syncedUser;
-        }
-        
-        return updatedUser;
+        /* Só o vínculo: a permissão do grupo passa a valer sozinha, sem cópia. */
+        return db.sanitizeUser(await db.assignGroupToUser(input.userId, input.groupId));
       }),
 
     // List admin users for ticket assignment
@@ -2130,10 +2754,18 @@ export const appRouter = router({
       if (ctx.user?.role !== 'admin') {
         throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores' });
       }
-      const allUsers = await db.getApprovedUsers();
+      const allUsers = await db.getUsuariosAtivos();
       return allUsers
-        .filter((u: any) => u.role === 'admin')
-        .map((u: any) => ({ id: u.id, name: u.name }));
+        .filter((u) => u.role === 'admin')
+        .map((u) => ({ id: u.id, name: u.name }));
+    }),
+
+    // Mapa id→foto (só de quem tem foto). Pra exibir avatar de terceiros em listas/chamados/etc.
+    avatars: protectedProcedure.query(async () => {
+      const rows = await db.getUserAvatars();
+      const mapa: Record<number, string> = {};
+      for (const r of rows) mapa[r.id] = r.avatarUrl;
+      return mapa;
     }),
   }),
 
@@ -2209,431 +2841,32 @@ export const appRouter = router({
         return await db.assignDepartmentToUser(input.userId, input.departmentId);
       }),
   }),
+  /*
+    Backup do banco (set/2026): a cópia REMOTA, criptografada, do mysqldump diário da VM no
+    Cloudflare R2 — ver server/backupRemoto.ts e docs/backup-remoto.md. Só admin.
 
-  // ============ PURCHASING MODULE ============
-  suppliers: router({
-    list: protectedProcedure.query(async () => {
-      return await db.getAllSuppliers();
-    }),
-
-    getById: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getSupplierById(input.id);
-      }),
-
-    create: protectedProcedure
-      .input(z.object({
-        name: z.string().min(1),
-        cnpj: z.string().optional(),
-        email: z.string().email().optional(),
-        phone: z.string().optional(),
-        address: z.string().optional(),
-        city: z.string().optional(),
-        state: z.string().optional(),
-        zipCode: z.string().optional(),
-        contactPerson: z.string().optional(),
-        status: z.enum(["Ativo", "Inativo", "Bloqueado"]).default("Ativo"),
-        notes: z.string().optional(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        return await db.createSupplier({
-          ...input,
-          createdById: ctx.user.id,
-          createdByName: ctx.user.name || "Usuário",
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        });
-      }),
-
-    update: protectedProcedure
-      .input(z.object({
-        id: z.number(),
-        name: z.string().min(1).optional(),
-        cnpj: z.string().optional(),
-        email: z.string().email().optional(),
-        phone: z.string().optional(),
-        address: z.string().optional(),
-        city: z.string().optional(),
-        state: z.string().optional(),
-        zipCode: z.string().optional(),
-        contactPerson: z.string().optional(),
-        status: z.enum(["Ativo", "Inativo", "Bloqueado"]).optional(),
-        notes: z.string().optional(),
-      }))
-      .mutation(async ({ input }) => {
-        const { id, ...updates } = input;
-        return await db.updateSupplier(id, updates);
-      }),
-
-    delete: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .mutation(async ({ input }) => {
-        return await db.deleteSupplier(input.id);
-      }),
-  }),
-
-  products: router({
-    list: protectedProcedure.query(async () => {
-      return await db.getAllProducts();
-    }),
-
-    getById: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getProductById(input.id);
-      }),
-
-    create: protectedProcedure
-      .input(z.object({
-        code: z.string().min(1),
-        name: z.string().min(1),
-        description: z.string().optional(),
-        category: z.string().optional(),
-        unit: z.string().default("UN"),
-        minStock: z.number().default(0),
-        currentStock: z.number().default(0),
-        status: z.enum(["Ativo", "Inativo"]).default("Ativo"),
-        requiresPrescription: z.boolean().default(false),
-        notes: z.string().optional(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        return await db.createProduct({
-          ...input,
-          createdById: ctx.user.id,
-          createdByName: ctx.user.name || "Usuário",
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        });
-      }),
-
-    update: protectedProcedure
-      .input(z.object({
-        id: z.number(),
-        code: z.string().min(1).optional(),
-        name: z.string().min(1).optional(),
-        description: z.string().optional(),
-        category: z.string().optional(),
-        unit: z.string().optional(),
-        minStock: z.number().optional(),
-        currentStock: z.number().optional(),
-        status: z.enum(["Ativo", "Inativo"]).optional(),
-        requiresPrescription: z.boolean().optional(),
-        notes: z.string().optional(),
-      }))
-      .mutation(async ({ input }) => {
-        const { id, ...updates } = input;
-        return await db.updateProduct(id, updates);
-      }),
-
-    delete: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .mutation(async ({ input }) => {
-        return await db.deleteProduct(input.id);
-      }),
-  }),
-
-  purchaseOrders: router({
-    list: protectedProcedure.query(async () => {
-      return await db.getAllPurchaseOrders();
-    }),
-
-    getById: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getPurchaseOrderById(input.id);
-      }),
-
-    getItems: protectedProcedure
-      .input(z.object({ purchaseOrderId: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getPurchaseOrderItems(input.purchaseOrderId);
-      }),
-
-    create: protectedProcedure
-      .input(z.object({
-        supplierId: z.number(),
-        supplierName: z.string(),
-        items: z.array(z.object({
-          productId: z.number(),
-          productCode: z.string(),
-          productName: z.string(),
-          quantity: z.number(),
-          unitPrice: z.number(),
-        })),
-        expectedDelivery: z.number().optional(),
-        paymentTerms: z.string().optional(),
-        notes: z.string().optional(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        const { items, ...orderData } = input;
-        
-        // Calculate total
-        const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
-        
-        // Generate order number
-        const orderNumber = `PO-${Date.now()}`;
-        
-        // Create purchase order
-        const order = await db.createPurchaseOrder({
-          ...orderData,
-          orderNumber,
-          totalAmount,
-          status: "Rascunho",
-          createdById: ctx.user.id,
-          createdByName: ctx.user.name || "Usuário",
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        });
-        
-        if (!order) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Falha ao criar pedido" });
-        
-        // Create order items
-        for (const item of items) {
-          await db.createPurchaseOrderItem({
-            purchaseOrderId: order.id,
-            ...item,
-            totalPrice: item.quantity * item.unitPrice,
-            receivedQuantity: 0,
-            createdAt: Date.now(),
-          });
-        }
-        
-        return order;
-      }),
-
-    updateStatus: protectedProcedure
-      .input(z.object({
-        id: z.number(),
-        status: z.enum(["Rascunho", "Pendente", "Aprovado", "Enviado", "Recebido Parcial", "Recebido", "Cancelado"]),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        const updates: any = { status: input.status };
-        
-        // If approving, set approval info
-        if (input.status === "Aprovado") {
-          updates.approvedById = ctx.user.id;
-          updates.approvedByName = ctx.user.name || "Usuário";
-          updates.approvedAt = Date.now();
-        }
-        
-        return await db.updatePurchaseOrder(input.id, updates);
-      }),
-  }),
-
+    Saíram daqui os dois backups JSON do tempo do Manus (storage e GitHub): eram parciais (17 e ~27
+    de 125 tabelas), levavam o hash de senha em texto aberto e tinham RESTAURAÇÃO PARCIAL pela tela,
+    que repunha só parte das tabelas e deixava o banco incoerente. Restaurar agora é por script
+    (server/scripts/backup/restaurar.ts), de propósito: é operação para quem está no terminal.
+  */
   backups: router({
-    list: protectedProcedure.query(async ({ ctx }) => {
-      // Only admins can access backups
-      if (ctx.user.role !== "admin") {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-      }
-      const { listBackups } = await import("./backupService");
-      return await listBackups();
+    status: adminProcedure.query(async () => {
+      const { statusDoBackup } = await import("./backupRemoto");
+      return statusDoBackup();
     }),
 
-    create: protectedProcedure.mutation(async ({ ctx }) => {
-      // Only admins can create backups
-      if (ctx.user.role !== "admin") {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-      }
-      const { createBackup } = await import("./backupService");
-      const result = await createBackup(ctx.user.name || "Admin");
-      if (!result.success) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: result.error || "Falha ao criar backup" });
+    /** Envia agora (a 1ª cópia depois de configurar, ou para conferir). Idempotente no dia. */
+    enviarAgora: adminProcedure.mutation(async () => {
+      const { enviarBackupDoDia } = await import("./backupRemoto");
+      const result = await enviarBackupDoDia();
+      if (!result.ok) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: result.erro ?? "Falha no envio do backup" });
       }
       return result;
     }),
-
-    verify: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .query(async ({ ctx, input }) => {
-        // Only admins can verify backups
-        if (ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-        }
-        const { verifyBackup } = await import("./backupService");
-        return await verifyBackup(input.id);
-      }),
-
-    restore: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .mutation(async ({ ctx, input }) => {
-        // Only admins can restore backups
-        if (ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-        }
-        const { restoreBackup } = await import("./backupService");
-        const result = await restoreBackup(input.id);
-        if (!result.success) {
-          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: result.error || "Falha ao restaurar backup" });
-        }
-        return result;
-      }),
-
-    pushToGitHub: protectedProcedure.mutation(async ({ ctx }) => {
-      // Only admins can push to GitHub
-      if (ctx.user.role !== "admin") {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-      }
-      const { runGitHubBackup } = await import("./githubBackup");
-      const result = await runGitHubBackup();
-      if (!result.success) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: result.message });
-      }
-      return result;
-    }),
-
-    listGitHubBackups: protectedProcedure.query(async ({ ctx }) => {
-      // Only admins can list GitHub backups
-      if (ctx.user.role !== "admin") {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-      }
-      const { listGitHubBackups } = await import("./githubRestore");
-      return await listGitHubBackups();
-    }),
-
-    getGitHubBackupDetails: protectedProcedure
-      .input(z.object({ sha: z.string() }))
-      .query(async ({ ctx, input }) => {
-        // Only admins can view GitHub backup details
-        if (ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-        }
-        const { getGitHubBackupMetadata } = await import("./githubRestore");
-        return await getGitHubBackupMetadata(input.sha);
-      }),
-
-    restoreFromGitHub: protectedProcedure
-      .input(z.object({ sha: z.string() }))
-      .mutation(async ({ ctx, input }) => {
-        // Only admins can restore from GitHub
-        if (ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
-        }
-        const { restoreFromGitHub } = await import("./githubRestore");
-        const result = await restoreFromGitHub(input.sha);
-        if (!result.success) {
-          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: result.message });
-        }
-        return result;
-      }),
   }),
-
-  // Purchasing Tasks (Kanban)
-  purchasingTasks: router({
-    list: protectedProcedure.query(async () => {
-      return await db.getAllPurchasingTasks();
-    }),
-
-    getById: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getPurchasingTaskById(input.id);
-      }),
-
-    create: protectedProcedure
-      .input(z.object({
-        title: z.string().min(1),
-        description: z.string().optional(),
-        status: z.enum(["todo", "quoting", "awaiting_approval", "ordered", "received", "completed"]).default("todo"),
-        priority: z.enum(["low", "medium", "high", "urgent"]).default("medium"),
-        assignedToId: z.number().optional(),
-        tags: z.array(z.string()).default([]),
-        dueDate: z.string().optional(),
-        position: z.number().default(0),
-      }))
-      .mutation(async ({ input, ctx }) => {
-        const taskId = await db.createPurchasingTask({
-          ...input,
-          tags: input.tags.length > 0 ? input.tags.join(", ") : null,
-          dueDate: input.dueDate || null,
-          createdById: ctx.user.id,
-        });
-        return { id: taskId };
-      }),
-
-    update: protectedProcedure
-      .input(z.object({
-        id: z.number(),
-        title: z.string().optional(),
-        description: z.string().optional(),
-        status: z.enum(["todo", "quoting", "awaiting_approval", "ordered", "received", "completed"]).optional(),
-        priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
-        assignedToId: z.number().optional(),
-        tags: z.array(z.string()).optional(),
-        dueDate: z.string().optional(),
-        position: z.number().optional(),
-      }))
-      .mutation(async ({ input }) => {
-        const { id, ...data } = input;
-        const updateData = {
-          ...data,
-          tags: data.tags ? (data.tags.length > 0 ? data.tags.join(", ") : null) : undefined,
-        };
-        await db.updatePurchasingTask(id, updateData);
-        return { success: true };
-      }),
-
-    delete: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .mutation(async ({ input }) => {
-        await db.deletePurchasingTask(input.id);
-        return { success: true };
-      }),
-
-    getByStatus: protectedProcedure
-      .input(z.object({ status: z.string() }))
-      .query(async ({ input }) => {
-        return await db.getPurchasingTasksByStatus(input.status);
-      }),
-  }),
-
   // Kanban Column Settings
-  kanbanColumns: router({
-    getAll: protectedProcedure
-      .query(async ({ ctx }) => {
-        if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
-        return await db.getKanbanColumnSettings(ctx.user.id, "purchasing");
-      }),
-    save: protectedProcedure
-      .input(z.object({
-        columnId: z.string(),
-        customName: z.string(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
-        await db.upsertKanbanColumnSetting({
-          userId: ctx.user.id,
-          module: "purchasing",
-          columnKey: input.columnId,
-          customName: input.customName,
-        });
-        return { success: true };
-      }),
-    getSettings: protectedProcedure
-      .input(z.object({ module: z.string() }))
-      .query(async ({ ctx, input }) => {
-        if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
-        return await db.getKanbanColumnSettings(ctx.user.id, input.module);
-      }),
-    updateColumnName: protectedProcedure
-      .input(z.object({
-        module: z.string(),
-        columnKey: z.string(),
-        customName: z.string(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
-        await db.upsertKanbanColumnSetting({
-          userId: ctx.user.id,
-          module: input.module,
-          columnKey: input.columnKey,
-          customName: input.customName,
-        });
-        return { success: true };
-      }),
-  }),
-
   // Notifications
   notifications: router({
     list: protectedProcedure
@@ -2684,76 +2917,59 @@ export const appRouter = router({
         const success = await db.deleteAllNotifications(ctx.user.id);
         return { success };
       }),
-
-    // Check for stock alerts (can be called periodically)
-    checkStockAlerts: protectedProcedure
-      .mutation(async ({ ctx }) => {
-        if (!ctx.user || ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Apenas administradores podem verificar alertas" });
-        }
-        await db.checkAndCreateStockAlerts();
-        return { success: true };
-      }),
   }),
 
   // ============ CHAT SYSTEM ============
+  /**
+   * Conversas do chat de suporte.
+   *
+   * 🔒 **Todo endpoint que recebe um `conversationId` passa por `assertAcessoConversa`** — é a única
+   * coisa que separa a conversa de quem pediu ajuda do resto do portal. Endpoint novo aqui começa
+   * por ela; há trava em `server/chatAcesso.test.ts` varrendo este arquivo.
+   */
   chat: router({
-    // Create a new conversation
-    createConversation: protectedProcedure
-      .input(z.object({
-        ticketId: z.number().optional(),
-        title: z.string().optional(),
-        type: z.enum(['ticket_chat', 'direct_message', 'support_request']),
-        participantIds: z.array(z.object({
-          id: z.number(),
-          name: z.string(),
-          role: z.enum(['user', 'operator', 'admin']),
-        })),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        const conversation = await db.createConversation({
-          ...input,
-          createdById: ctx.user.id,
-          createdByName: ctx.user.name,
-        });
-        if (!conversation) {
-          throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Falha ao criar conversa' });
-        }
-        return conversation;
-      }),
-
-    // Get conversation by ID
+    // Conversa pelo id (usada pelo rótulo de retenção e para detectar encerramento)
     getConversation: protectedProcedure
       .input(z.object({ id: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ ctx, input }) => {
+        await assertAcessoConversa(input.id, ctx.user.id);
         return await db.getConversationById(input.id);
       }),
 
-    // Get conversation by ticket ID
-    getConversationByTicket: protectedProcedure
-      .input(z.object({ ticketId: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getConversationByTicketId(input.ticketId);
-      }),
-
-    // Get user's conversations
+    /* Escopada pelo próprio usuário (não recebe id), então dispensa a guarda: não há como pedir o
+       histórico de outra pessoa. Alimenta o Histórico de conversas. */
     getMyConversations: protectedProcedure
-      .query(async ({ ctx }) => {
-        return await db.getUserConversations(ctx.user.id);
-      }),
+      .query(({ ctx }) => listarConversasDoUsuario(ctx.user.id)),
 
-    // Update conversation status
-    updateConversationStatus: protectedProcedure
-      .input(z.object({
-        id: z.number(),
-        status: z.enum(['active', 'waiting', 'resolved', 'closed']),
-      }))
-      .mutation(async ({ input }) => {
-        const success = await db.updateConversationStatus(input.id, input.status);
-        if (!success) {
-          throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Falha ao atualizar status' });
+    /**
+     * O que está esperando resposta minha, com o chat FECHADO — alimenta o selo do botão flutuante
+     * e o aviso (bipe + aba) de mensagem nova.
+     *
+     * Escopada pelo próprio usuário, como a de cima: é consulta de selo, roda o tempo todo, e não
+     * receber id de fora é o que a torna segura sem depender de guarda por conversa.
+     */
+    naoLidas: protectedProcedure.query(({ ctx }) => contarNaoLidasDoUsuario(ctx.user.id)),
+
+    /**
+     * Marca/desmarca a conversa para **ficar salva** (fora da retenção de 3 dias).
+     *
+     * ⚠️ É do ATENDENTE, não de quem pediu atendimento: guardar histórico de conversa é decisão de
+     * documentação, e quem responde pelo registro é o suporte. Se o solicitante pudesse desmarcar,
+     * ele apagaria em 1 dia o que o suporte quis guardar.
+     */
+    fixarConversa: protectedProcedure
+      .use(requirePermission(MODULES.SUPORTE, ACTIONS.UPDATE))
+      .input(z.object({ id: z.number(), fixada: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        /* Guarda **além** da permissão: desmarcar arma a exclusão em 1 dia, então sem isto alguém
+           do suporte apagaria a conversa de um atendimento que não é dele. */
+        await assertAcessoConversa(input.id, ctx.user.id);
+        const estado = alternarFixada(input.fixada, Date.now());
+        const ok = await db.definirConversaFixada(input.id, estado);
+        if (!ok) {
+          throw new TRPCError({ code: 'NOT_FOUND', message: 'Conversa não encontrada' });
         }
-        return { success: true };
+        return { success: true, ...estado };
       }),
 
     // Send a message
@@ -2762,12 +2978,22 @@ export const appRouter = router({
         conversationId: z.number(),
         content: z.string().min(1),
         messageType: z.enum(['text', 'file', 'image']).optional(),
-        attachmentUrl: z.string().optional(),
+        /* Chave emitida pelo upload para ESTA conversa; a URL sai dela. Era `attachmentUrl` livre:
+           dava para mandar qualquer link como "imagem" do chat. */
+        attachmentKey: z.string().optional(),
         attachmentName: z.string().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        await assertAcessoConversa(input.conversationId, ctx.user.id);
+        const anexo = input.attachmentKey
+          ? await arquivoDaPasta(input.attachmentKey, `chat/${input.conversationId}`)
+          : null;
         const message = await db.sendMessage({
-          ...input,
+          conversationId: input.conversationId,
+          content: input.content,
+          messageType: input.messageType,
+          attachmentUrl: anexo?.fileUrl,
+          attachmentName: input.attachmentName,
           senderId: ctx.user.id,
           senderName: ctx.user.name,
           senderRole: ctx.user.role as 'user' | 'admin',
@@ -2785,27 +3011,41 @@ export const appRouter = router({
         limit: z.number().optional(),
         before: z.number().optional(),
       }))
-      .query(async ({ input }) => {
+      .query(async ({ ctx, input }) => {
+        await assertAcessoConversa(input.conversationId, ctx.user.id);
         return await db.getConversationMessages(input.conversationId, {
           limit: input.limit,
           before: input.before,
         });
       }),
 
-    // Get new messages (for polling)
-    getNewMessages: protectedProcedure
+    /**
+     * **O polling da conversa, numa consulta só**: mensagens novas + quem está digitando.
+     *
+     * Eram dois endpoints com ritmos próprios (mensagens a cada 3s, digitando a cada 2s), o que
+     * dobrava o tráfego do chat em regime — e ainda deixava os dois dados chegando desencontrados,
+     * com o "está digitando" de um instante e as mensagens de outro. São a mesma pergunta ("o que
+     * mudou nesta conversa?"), então são uma chamada.
+     */
+    novidades: protectedProcedure
       .input(z.object({
         conversationId: z.number(),
         afterTimestamp: z.number(),
       }))
-      .query(async ({ input }) => {
-        return await db.getNewMessages(input.conversationId, input.afterTimestamp);
+      .query(async ({ ctx, input }) => {
+        await assertAcessoConversa(input.conversationId, ctx.user.id);
+        const [mensagens, digitando] = await Promise.all([
+          db.getNewMessages(input.conversationId, input.afterTimestamp),
+          db.getTypingUsers(input.conversationId),
+        ]);
+        return { mensagens, digitando };
       }),
 
     // Mark messages as read
     markAsRead: protectedProcedure
       .input(z.object({ conversationId: z.number() }))
       .mutation(async ({ ctx, input }) => {
+        await assertAcessoConversa(input.conversationId, ctx.user.id);
         const success = await db.markMessagesAsRead(input.conversationId, ctx.user.id);
         return { success };
       }),
@@ -2828,52 +3068,17 @@ export const appRouter = router({
         isTyping: z.boolean(),
       }))
       .mutation(async ({ ctx, input }) => {
+        await assertAcessoConversa(input.conversationId, ctx.user.id);
         await db.updateTypingStatus(input.conversationId, ctx.user.id, input.isTyping);
         return { success: true };
-      }),
-
-    // Get typing users
-    getTypingUsers: protectedProcedure
-      .input(z.object({ conversationId: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getTypingUsers(input.conversationId);
       }),
 
     // Get conversation participants
     getParticipants: protectedProcedure
       .input(z.object({ conversationId: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ ctx, input }) => {
+        await assertAcessoConversa(input.conversationId, ctx.user.id);
         return await db.getConversationParticipants(input.conversationId);
-      }),
-
-    // Add participant to conversation
-    addParticipant: protectedProcedure
-      .input(z.object({
-        conversationId: z.number(),
-        userId: z.number(),
-        userName: z.string(),
-        role: z.enum(['user', 'operator', 'admin']),
-      }))
-      .mutation(async ({ input }) => {
-        const success = await db.addParticipantToConversation(input);
-        if (!success) {
-          throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Falha ao adicionar participante' });
-        }
-        return { success: true };
-      }),
-
-    // Remove participant from conversation
-    removeParticipant: protectedProcedure
-      .input(z.object({
-        conversationId: z.number(),
-        userId: z.number(),
-      }))
-      .mutation(async ({ input }) => {
-        const success = await db.removeParticipantFromConversation(input.conversationId, input.userId);
-        if (!success) {
-          throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Falha ao remover participante' });
-        }
-        return { success: true };
       }),
   }),
 
@@ -2913,10 +3118,10 @@ export const appRouter = router({
   chatQueue: router({
     // User enters the queue
     enterQueue: protectedProcedure
+      /* Sem `priority`: a fila é por ordem de chegada e quem prioriza é o atendente (set/2026). */
       .input(z.object({
         ticketId: z.number().optional(),
         initialMessage: z.string().optional(),
-        priority: z.enum(['normal', 'high', 'urgent']).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         const queueEntry = await db.addToQueue({
@@ -2949,21 +3154,20 @@ export const appRouter = router({
         return { success };
       }),
 
-    // Get waiting queue (admin only)
+    // Fila de espera — ver `podeAtenderChat`
     getWaitingQueue: protectedProcedure
       .query(async ({ ctx }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem ver a fila' });
+        if (!podeAtenderChat(ctx.user)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: RECUSA_ATENDIMENTO });
         }
         return await db.getWaitingQueue();
       }),
 
-    // Accept a chat from queue (admin only)
     acceptChat: protectedProcedure
       .input(z.object({ queueId: z.number() }))
       .mutation(async ({ ctx, input }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem aceitar atendimentos' });
+        if (!podeAtenderChat(ctx.user)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: RECUSA_ATENDIMENTO });
         }
         const result = await db.acceptChatFromQueue(input.queueId, ctx.user.id, ctx.user.name);
         if (!result) {
@@ -2972,12 +3176,92 @@ export const appRouter = router({
         return result;
       }),
 
-    // Complete a chat (admin only)
+    /**
+     * **Transferir o atendimento** para outro atendente.
+     *
+     * Vai direto para quem foi escolhido — não volta para a fila —, e o histórico acompanha: o novo
+     * atendente entra na conversa e lê o que já foi dito, senão o solicitante teria de repetir o
+     * problema inteiro para a segunda pessoa.
+     *
+     * ⚠️ O destino é conferido **aqui**, contra `getAvailableOperators` (usuário ativo + presente no
+     * portal + disponível + com capacidade) e a mesma regra pura que monta a lista na tela. Sem
+     * isto, uma chamada direta à API jogaria o atendimento para quem fechou o navegador — e o
+     * solicitante ficaria falando sozinho, agora sem ninguém responsável.
+     *
+     * A autoria não é conferida por leitura prévia: `transferirAtendimento` só transfere o que
+     * estiver atribuído a quem pede (reivindicação atômica, mesma lição do `acceptChat`).
+     */
+    transferirAtendimento: protectedProcedure
+      .input(z.object({ queueId: z.number(), paraOperadorId: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        if (!podeAtenderChat(ctx.user)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: RECUSA_ATENDIMENTO });
+        }
+
+        const disponiveis = await db.getAvailableOperators();
+        const destino = disponiveis.find((op) => op.operatorId === input.paraOperadorId);
+        if (!destino || !podeReceberTransferencia(destino, ctx.user.id)) {
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: 'Este atendente não está disponível para receber a transferência.',
+          });
+        }
+
+        const resultado = await transferirAtendimento({
+          queueId: input.queueId,
+          deOperadorId: ctx.user.id,
+          deOperadorNome: ctx.user.name,
+          paraOperadorId: destino.operatorId,
+          paraOperadorNome: destino.operatorName,
+        });
+
+        if (!resultado.ok) {
+          if (resultado.motivo === 'nao-e-seu') {
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: 'Este atendimento não está mais com você.',
+            });
+          }
+          throw new TRPCError({
+            code: 'INTERNAL_SERVER_ERROR',
+            message: 'Falha ao transferir o atendimento',
+          });
+        }
+
+        /* Avisa no sino de quem recebeu: a transferência acontece na tela de OUTRA pessoa, e sem
+           aviso ela só descobriria abrindo o painel por acaso. ⚠️ Nunca derruba a transferência —
+           notificação é efeito colateral, e falhar aqui trocaria um incômodo por um bloqueio. */
+        await db
+          .createNotification({
+            userId: destino.operatorId,
+            type: 'system',
+            title: 'Atendimento transferido para você',
+            message: `${ctx.user.name} transferiu um atendimento de chat para você.`,
+            referenceId: resultado.conversationId,
+            referenceType: 'chat_conversa',
+          })
+          .catch((e) => console.error('[Chat] Falha ao notificar a transferência:', e));
+
+        return { success: true, conversationId: resultado.conversationId };
+      }),
+
+    /**
+     * Encerra o atendimento. Pode **quem atende** ou **quem pediu**.
+     *
+     * ⚠️ Não é só o atendente: o solicitante resolveu o problema, foi almoçar, abriu por engano —
+     * e o atendimento ficava preso ocupando a fila e o operador até alguém do suporte lembrar de
+     * fechar. Quem pediu é dono do próprio pedido.
+     *
+     * A checagem de dono é pelo BANCO (`getQueueEntryUserId`), não pelo que o cliente mandou:
+     * senão bastaria chamar a API com o `queueId` de outra pessoa para derrubar o atendimento dela.
+     */
     completeChat: protectedProcedure
       .input(z.object({ queueId: z.number() }))
       .mutation(async ({ ctx, input }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem finalizar atendimentos' });
+        const donoId = await db.getQueueEntryUserId(input.queueId);
+        const ehDono = donoId != null && donoId === ctx.user.id;
+        if (!ehDono && !podeAtenderChat(ctx.user)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: RECUSA_ATENDIMENTO });
         }
         const success = await db.completeChatFromQueue(input.queueId);
         if (!success) {
@@ -2989,7 +3273,7 @@ export const appRouter = router({
     // Get operator's active chats
     getMyActiveChats: protectedProcedure
       .query(async ({ ctx }) => {
-        if (ctx.user.role !== 'admin') {
+        if (!podeAtenderChat(ctx.user)) {
           return [];
         }
         return await db.getOperatorActiveChats(ctx.user.id);
@@ -3007,8 +3291,8 @@ export const appRouter = router({
         statusMessage: z.string().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem atualizar disponibilidade' });
+        if (!podeAtenderChat(ctx.user)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: RECUSA_ATENDIMENTO });
         }
         const result = await db.updateOperatorAvailability({
           operatorId: ctx.user.id,
@@ -3021,21 +3305,19 @@ export const appRouter = router({
         return result;
       }),
 
-    // Get my availability (admin only)
     getMyAvailability: protectedProcedure
       .query(async ({ ctx }) => {
-        if (ctx.user.role !== 'admin') {
+        if (!podeAtenderChat(ctx.user)) {
           return null;
         }
         const operators = await db.getAllOperatorsAvailability();
         return operators.find(op => op.operatorId === ctx.user.id) || null;
       }),
 
-    // Get all operators availability (admin only)
     getAllOperators: protectedProcedure
       .query(async ({ ctx }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem ver operadores' });
+        if (!podeAtenderChat(ctx.user)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: RECUSA_ATENDIMENTO });
         }
         return await db.getAllOperatorsAvailability();
       }),
@@ -3065,6 +3347,17 @@ export const appRouter = router({
         comment: z.string().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        /* Avaliar é ato de quem foi atendido: a guarda impede nota em conversa alheia — que, sem
+           ela, entraria na "nota média por atendente" de alguém que nunca falou com esta pessoa. */
+        await assertAcessoConversa(input.conversationId, ctx.user.id);
+        /* Uma conversa, uma nota. `submitChatRating` inseria sem checar e devolvia a PRIMEIRA linha
+           da conversa: a segunda avaliação entrava na tabela e a resposta mostrava a antiga. */
+        if (await jaAvaliada(input.conversationId)) {
+          throw new TRPCError({
+            code: 'CONFLICT',
+            message: 'Este atendimento já foi avaliado.',
+          });
+        }
         const result = await db.submitChatRating({
           conversationId: input.conversationId,
           userId: ctx.user.id,
@@ -3080,54 +3373,38 @@ export const appRouter = router({
         return result;
       }),
 
-    // Check if conversation already has a rating
-    getByConversation: protectedProcedure
-      .input(z.object({ conversationId: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getChatRatingByConversation(input.conversationId);
-      }),
+    /**
+     * Resumo gerencial: cartões, distribuição por nota e ranking por atendente — na janela pedida.
+     *
+     * ⚠️ Permissão `suporte_indicadores`, **não `role === 'admin'`**, que era o que os endpoints
+     * antigos exigiam: é a mesma régua da aba de Avaliações de chamado, para diretor enxergar sem
+     * virar administrador do portal.
+     */
+    resumo: protectedProcedure
+      .use(requirePermission(MODULES.SUPORTE_INDICADORES, ACTIONS.READ))
+      .input(z.object({ intervalo: intervaloSchema }).optional())
+      .query(({ input }) => resumoAvaliacoesChat(input?.intervalo)),
 
-    // Get ratings for an operator (admin only)
-    getOperatorRatings: protectedProcedure
-      .input(z.object({ operatorId: z.number() }))
-      .query(async ({ ctx, input }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem ver avaliações' });
-        }
-        return await db.getOperatorRatings(input.operatorId);
-      }),
-
-    // Get operator average rating
-    getOperatorAverage: protectedProcedure
-      .input(z.object({ operatorId: z.number() }))
-      .query(async ({ input }) => {
-        return await db.getOperatorAverageRating(input.operatorId);
-      }),
-
-    // Get all ratings (admin only)
-    getAll: protectedProcedure
-      .input(z.object({ limit: z.number().optional() }).optional())
-      .query(async ({ ctx, input }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem ver avaliações' });
-        }
-        return await db.getAllChatRatings(input?.limit);
-      }),
-
-    // Get ratings statistics (admin only)
-    getStats: protectedProcedure
-      .query(async ({ ctx }) => {
-        if (ctx.user.role !== 'admin') {
-          throw new TRPCError({ code: 'FORBIDDEN', message: 'Apenas administradores podem ver estatísticas' });
-        }
-        return await db.getChatRatingsStats();
-      }),
+    /** Histórico paginado — sem o nome de quem avaliou (sigilo do avaliador). */
+    listar: protectedProcedure
+      .use(requirePermission(MODULES.SUPORTE_INDICADORES, ACTIONS.READ))
+      .input(
+        z.object({
+          intervalo: intervaloSchema,
+          operatorId: z.number().int().positive().nullish(),
+          soComentario: z.boolean().default(false),
+          page: z.number().int().min(1).default(1),
+          pageSize: z.number().int().min(1).max(100).default(20),
+        }),
+      )
+      .query(({ input }) => listarAvaliacoesChat(input)),
   }),
 
   // ============ DEV ACTIVITY & PRESENCE ============
   devActivity: router({
     // Get recent activities in the development module
     getRecent: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.READ))
       .input(z.object({ limit: z.number().optional() }).optional())
       .query(async ({ input }) => {
         return await db.getRecentDevActivities(input?.limit || 50);
@@ -3135,6 +3412,7 @@ export const appRouter = router({
 
     // Get activities for a specific project
     getByProject: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.READ))
       .input(z.object({ projectId: z.number(), limit: z.number().optional() }))
       .query(async ({ input }) => {
         return await db.getDevActivitiesByProject(input.projectId, input.limit || 30);
@@ -3142,12 +3420,16 @@ export const appRouter = router({
 
     // Get users currently active in the development module
     getPresence: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.READ))
       .query(async () => {
         return await db.getDevModulePresence();
       }),
 
     // Update heartbeat for dev module presence
+    /* Presença é leitura: quem ABRE o painel se anuncia. Exigir Editar tiraria do feed quem só
+       acompanha, e o feed existe justamente para mostrar quem está ali. */
     heartbeat: protectedProcedure
+      .use(requirePermission(MODULES.DESENVOLVIMENTO, ACTIONS.READ))
       .input(z.object({ currentPage: z.string() }))
       .mutation(async ({ ctx, input }) => {
         await db.updateUserOnlineStatus({

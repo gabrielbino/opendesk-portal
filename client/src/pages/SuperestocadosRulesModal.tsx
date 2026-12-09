@@ -1,15 +1,7 @@
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogClose,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import RulesModal, { RuleItem } from "@/components/RulesModal";
 import { Separator } from "@/components/ui/separator";
 import { trpc } from "@/lib/trpc";
-import { Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 type Props = {
   open: boolean;
@@ -44,31 +36,13 @@ export default function SuperestocadosRulesModal({ open, onOpenChange }: Props) 
   const diasSemVendaAlerta = getParamValue(params, "DIAS_SEM_VENDA_ALERTA", "3");
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[95vw] max-w-2xl max-h-[90vh] flex flex-col gap-0 p-0 overflow-hidden">
-        {/* Sticky header with close button */}
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-card px-4 py-4 sm:px-6">
-          <DialogTitle className="min-w-0 flex-1 text-base font-semibold leading-tight sm:text-lg">
-            Regras do Painel de Superestocados
-          </DialogTitle>
-          <DialogClose asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0">
-              <X className="h-4 w-4" />
-              <span className="sr-only">Fechar</span>
-            </Button>
-          </DialogClose>
-        </div>
-
-        {/* Hidden description for accessibility (aria-describedby) */}
-        <DialogHeader className="sr-only">
-          <DialogDescription>
-            Critérios que determinam quais produtos aparecem no painel e como são classificados.
-          </DialogDescription>
-        </DialogHeader>
-
-        {/* Scrollable content */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
-          {isLoading ? (
+    <RulesModal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Regras do Painel de Superestocados"
+      description="Critérios que determinam quais produtos aparecem no painel e como são classificados."
+    >
+      {isLoading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
             </div>
@@ -203,22 +177,6 @@ export default function SuperestocadosRulesModal({ open, onOpenChange }: Props) 
               </section>
             </div>
           )}
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function RuleItem({ label, value, description }: { label: string; value: string; description: string }) {
-  return (
-    <div className="rounded-md border border-border bg-muted/30 px-3 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-foreground text-xs sm:text-sm">{label}</span>
-        <span className="shrink-0 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary sm:text-xs">
-          {value}
-        </span>
-      </div>
-      <p className="mt-1.5 text-[11px] text-muted-foreground leading-relaxed sm:text-xs">{description}</p>
-    </div>
+    </RulesModal>
   );
 }

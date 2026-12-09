@@ -51,15 +51,21 @@ function getActionLabel(action: Action): string {
 function getModuleLabel(module: Module): string {
   const labels: Record<Module, string> = {
     suporte: 'Suporte',
+    suporte_indicadores: 'Suporte — Indicadores',
+    suporte_chat: 'Suporte — Chat (atendimento)',
     desenvolvimento: 'Desenvolvimento',
     almoxarifado: 'Almoxarifado',
     gestao_negocios: 'Gestão de Negócios',
     comercial: 'Comercial',
     comercial_associativismo: 'Comercial — Associativismo',
+    comercial_pedidos_cortados: 'Comercial — Pedidos Cortados',
     superestocados: 'Superestocados',
     contratos: 'Contratos',
     repasses: 'Repasses',
     pescador: 'Pescador',
+    precificador: 'Formação de Preço',
+    mapa_compras: 'Mapa de Compras',
+    fornecedores_classificacao: 'Gestão de Negócios — Classificação de Fornecedores',
     envio_parcial: 'Envio de Parcial',
     rupturas: 'Rupturas',
     monitor_tv: 'Monitor TV',
@@ -68,8 +74,17 @@ function getModuleLabel(module: Module): string {
     indicadores_cortes_bi: 'Cortes',
     indicadores_vendas_bi: 'Áreas de Atuação',
     indicadores_iqvia_bi: 'IQVIA',
+    /* "(BI)" no rótulo separa do submódulo homônimo de Relatórios — a mensagem de recusa nomeia o
+       módulo, e "você não tem permissão para ver Vendas por Fabricante" seria ambígua entre os dois. */
+    indicadores_fabricantes_bi: 'Vendas por Fabricante (BI)',
     indicadores_monitor_arquivos: 'Monitor de Integrações',
+    indicadores_layouts_integracao: 'Layouts Integração',
     validades_curtas: 'Validades Curtas',
+    relatorios_vendas_fabricante: 'Relatórios — Vendas por Fabricante',
+    relatorios_estoque_quarentena: 'Relatórios — Estoque Disponível × Quarentena',
+    relatorios_quarentena_erp: 'Relatórios — Estoque por Endereço',
+    relatorios_cadastro_fiscal: 'Relatórios — Cadastro Fiscal - Produto',
+    relatorios_produtos_erp: 'Relatórios — Produtos Cadastrados',
   };
   return labels[module] || module;
 }

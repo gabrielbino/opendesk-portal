@@ -22,15 +22,52 @@ const DEFAULT_CONFIG: RetryConfig = {
 export function createRetryLink(config: RetryConfig = {}): TRPCLink<any> {
   const mergedConfig = { ...DEFAULT_CONFIG, ...config };
 
+  /**
+   * Códigos tRPC **determinísticos**: a resposta não muda se tentarmos de novo (validação, registro
+   * inexistente, permissão). Repetir só faz o usuário esperar o backoff inteiro para ver o mesmo erro.
+   */
+  const CODIGOS_SEM_RETRY = new Set([
+    'FORBIDDEN',
+    'UNAUTHORIZED',
+    'BAD_REQUEST',
+    'NOT_FOUND',
+    'CONFLICT',
+    'PRECONDITION_FAILED',
+    'UNPROCESSABLE_CONTENT',
+    'METHOD_NOT_SUPPORTED',
+  ]);
+
+  /**
+   * Erros de SQL que são **de estrutura**, não de disponibilidade: schema desatualizado, chave
+   * duplicada, campo obrigatório. Nenhuma nova tentativa resolve.
+   *
+   * Motivo de existirem aqui: sem isso, um deploy de código sem o `apply-schema` deixava o painel
+   * "carregando" ~31s (5 tentativas com backoff) para no fim mostrar `Unknown column`. O erro certo
+   * tem de aparecer na hora.
+   */
+  const SQL_DETERMINISTICO = [
+    'unknown column',
+    "doesn't exist",
+    'duplicate entry',
+    'cannot be null',
+    'data too long',
+    'foreign key constraint fails',
+    'incorrect integer value',
+    'out of range value',
+  ];
+
   // Errors that should NOT be retried (auth errors, HTML responses, etc.)
   const isNonRetryableError = (error: any): boolean => {
     const message = error?.message || '';
+    const msgLower = message.toLowerCase();
     // Don't retry auth errors
     if (message.includes('Please login') || message.includes('10001') || message.includes('10002')) return true;
     // Don't retry HTML responses (server returned HTML instead of JSON - usually a proxy/CDN issue)
     if (message.includes('<!doctype') || message.includes('is not valid JSON') || message.includes('Unexpected token')) return true;
-    // Don't retry FORBIDDEN errors
-    if (error?.data?.code === 'FORBIDDEN' || error?.data?.code === 'UNAUTHORIZED') return true;
+    // Códigos determinísticos (inclui FORBIDDEN/UNAUTHORIZED, que já eram tratados).
+    if (error?.data?.code && CODIGOS_SEM_RETRY.has(error.data.code)) return true;
+    // Erro de schema/constraint: falha na hora em vez de gastar o backoff.
+    if (SQL_DETERMINISTICO.some((t) => msgLower.includes(t))) return true;
     return false;
   };
 

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { UserAvatarById } from "@/components/UserAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -50,10 +50,6 @@ export function OnlineOperators({ className, compact = false, onSelectOperator }
     };
   }, [user]);
 
-  // Get initials for avatar
-  const getInitials = (name: string) => {
-    return name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
-  };
 
   // Get status color
   const getStatusColor = (statusMessage?: string) => {
@@ -83,11 +79,7 @@ export function OnlineOperators({ className, compact = false, onSelectOperator }
                   )}
                   onClick={() => onSelectOperator?.(op.userId, op.userName)}
                 >
-                  <Avatar className="h-8 w-8 border-2 border-background">
-                    <AvatarFallback className="bg-primary/20 text-primary text-xs">
-                      {getInitials(op.userName)}
-                    </AvatarFallback>
-                  </Avatar>
+                  <UserAvatarById userId={op.userId} name={op.userName} className="h-8 w-8 border-2 border-background" />
                   <span className={cn(
                     "absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-background",
                     getStatusColor(op.statusMessage)
@@ -144,11 +136,7 @@ export function OnlineOperators({ className, compact = false, onSelectOperator }
                 onClick={() => onSelectOperator?.(op.userId, op.userName)}
               >
                 <div className="relative">
-                  <Avatar className="h-10 w-10">
-                    <AvatarFallback className="bg-primary/20 text-primary">
-                      {getInitials(op.userName)}
-                    </AvatarFallback>
-                  </Avatar>
+                  <UserAvatarById userId={op.userId} name={op.userName} className="h-10 w-10" />
                   <span className={cn(
                     "absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-background",
                     getStatusColor(op.statusMessage)

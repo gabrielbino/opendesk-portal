@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { getDb } from "../db";
 import { sql, eq } from "drizzle-orm";
 import { parametros } from "../../drizzle/schema";
+import { invalidateParametrosCache } from "../db/parametros";
 import { readFileSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -13,7 +14,7 @@ import { listErrors, resolveError, countUnresolvedByModule } from "../errorLogge
 const VALID_PREFIXES = [
   "sys_", "suporte_", "chat_", "superestocados_", "comercial_",
   "repasses_", "projetos_", "tarefas_", "responsabilidades_",
-  "ti_", "compras_", "estoque_", "dev_",
+  "ti_", "compras_", "estoque_", "dev_", "relatorios_", "externo_", "gn_",
 ];
 
 export const adminRouter = router({
@@ -175,6 +176,8 @@ export const adminRouter = router({
       await db!.update(parametros)
         .set({ valor: input.valor, updatedBy: ctx.user.name })
         .where(eq(parametros.id, input.id));
+      /* Sem isto, quem lê pelo cache de `db/parametros` veria o valor antigo por até 5 min. */
+      invalidateParametrosCache();
       return { success: true };
     }),
 
@@ -196,6 +199,7 @@ export const adminRouter = router({
         descricao: input.descricao || null,
         updatedBy: ctx.user.name,
       });
+      invalidateParametrosCache();
       return { success: true };
     }),
 

@@ -1,0 +1,26 @@
+# Mantém a demo pública acordada em horário comercial (no Render free cada serviço dorme após 15 min
+# sem acesso e o 1º acesso leva 30–60 s). Fora desse horário os serviços dormem, para caber nas
+# 750 h/mês do plano: 2 serviços × ~12 h × 22 dias ≈ 530 h. O Grafana fictício não entra (só a tela
+# de Monitoramento o usa; ele acorda quando ela abre).
+#
+# Secrets: DEMO_PORTAL_URL e DEMO_QUERY_API_URL (URLs públicas dos serviços no Render, sem barra no fim).
+name: demo-keepwarm
+
+on:
+  schedule:
+    - cron: "*/10 11-22 * * 1-5" # a cada 10 min, 08h–19h50 em Brasília, de segunda a sexta
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping
+        env:
+          PORTAL: ${{ secrets.DEMO_PORTAL_URL }}
+          QAPI: ${{ secrets.DEMO_QUERY_API_URL }}
+        run: |
+          for u in "$PORTAL/" "$QAPI/"; do
+            curl -s -o /dev/null -m 90 -w "$u → %{http_code}\n" "$u" || echo "$u → sem resposta"
+          done

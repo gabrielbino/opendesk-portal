@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Clock, HelpCircle, RefreshCw, Tv } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -21,9 +22,12 @@ export interface PanelHeaderActionsProps {
   modoTv?: { onClick?: () => void; disabled?: boolean; title?: string };
   /** Regras — abre a modal de regras do painel. Omitido = sem botão. */
   onRegras?: () => void;
+  /** Ações próprias do painel, entre o Modo TV e as Regras (use `variant="ghost"` + `ACAO_GHOST`). */
+  children?: ReactNode;
 }
 
-const GHOST = "rounded-lg text-muted-foreground hover:text-foreground";
+/** Aparência dos botões do header — exportada para as ações próprias de cada painel (`children`). */
+export const ACAO_GHOST = "rounded-lg text-muted-foreground hover:text-foreground";
 
 export default function PanelHeaderActions({
   ultimaAtualizacaoMs,
@@ -31,6 +35,7 @@ export default function PanelHeaderActions({
   atualizando,
   modoTv,
   onRegras,
+  children,
 }: PanelHeaderActionsProps) {
   return (
     <div className="flex items-center gap-2">
@@ -51,7 +56,7 @@ export default function PanelHeaderActions({
           type="button"
           variant="ghost"
           size="sm"
-          className={GHOST}
+          className={ACAO_GHOST}
           onClick={onAtualizar}
           disabled={atualizando}
           title="Atualizar os dados do painel pela API"
@@ -65,7 +70,7 @@ export default function PanelHeaderActions({
           type="button"
           variant="ghost"
           size="sm"
-          className={GHOST}
+          className={ACAO_GHOST}
           onClick={modoTv.onClick}
           disabled={modoTv.disabled}
           title={modoTv.title ?? (modoTv.disabled ? "Modo TV (em breve)" : "Abrir o painel em modo TV (monitor)")}
@@ -74,12 +79,13 @@ export default function PanelHeaderActions({
           <span className="hidden sm:inline text-xs">Modo TV</span>
         </Button>
       )}
+      {children}
       {onRegras && (
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className={GHOST}
+          className={ACAO_GHOST}
           onClick={onRegras}
           title="Regras de exibição do painel"
         >

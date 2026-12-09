@@ -53,7 +53,7 @@ if len(sys.argv) >= 5:
 else:
     rows   = json.loads(os.environ.get('PAINEL_DADOS',  '[]'))
     MEDIAS = json.loads(os.environ.get('PAINEL_MEDIAS', '{}'))
-    ORDEM  = ['GV KA MICHEL', 'GVSC CAPITAL', 'GVSC OESTE', 'GVSC NORTE']
+    ORDEM  = ['GV KEY ACCOUNT', 'GVSC CAPITAL', 'GVSC OESTE', 'GVSC NORTE']
     OUTPUT_PATH = os.path.join(SCRIPT_DIR, 'painel_output.png')
     MODO = 'painel'
 

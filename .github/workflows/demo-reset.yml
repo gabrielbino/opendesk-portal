@@ -1,0 +1,68 @@
+# Reset diário da demonstração pública (Render + TiDB — ver deploy/render.md).
+# Recarrega schema, seeds e o ERP sintético (datas relativas: a demo amanhece "atual") e dispara os
+# syncs que populam os painéis. Roda às 03:00 de Brasília e também à mão (Actions → Run workflow).
+#
+# Secrets do repositório (Settings → Secrets and variables → Actions):
+#   DEMO_DATABASE_URL   mysql://USUARIO:SENHA@HOST:4000/test   (TiDB; o script usa os bancos opendesk e demo_erp)
+#   DEMO_ADMIN_PASSWORD senha do admin@opendesk.local na demo
+#   DEMO_PORTAL_URL     https://opendesk-portal.onrender.com   (sem barra no fim)
+#   DEMO_CRON_TOKEN     o mesmo valor de CRON_SHARED_TOKEN do serviço do portal no Render
+name: demo-reset
+
+on:
+  schedule:
+    - cron: "0 6 * * *" # 06:00 UTC = 03:00 em Brasília
+  workflow_dispatch:
+
+concurrency:
+  group: demo-reset
+  cancel-in-progress: false
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # O bootstrap só precisa do driver e do bcrypt — não vale instalar o portal inteiro.
+      - name: Dependências do bootstrap
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bs" --no-audit --no-fund mysql2@3 bcryptjs@3
+          ln -s "$RUNNER_TEMP/bs/node_modules" node_modules
+
+      - name: Recarregar a base (schema + seeds + ERP sintético)
+        env:
+          DATABASE_URL: ${{ secrets.DEMO_DATABASE_URL }}
+          ADMIN_PASSWORD: ${{ secrets.DEMO_ADMIN_PASSWORD }}
+        run: node scripts/bootstrap-remote.mjs --reset
+
+      - name: Acordar o portal (plano free dorme após 15 min)
+        env:
+          PORTAL: ${{ secrets.DEMO_PORTAL_URL }}
+        run: |
+          for i in $(seq 1 20); do
+            if curl -sf -o /dev/null -m 60 "$PORTAL/"; then echo "portal no ar"; exit 0; fi
+            echo "aguardando o portal ($i)…"; sleep 15
+          done
+          echo "portal não respondeu"; exit 1
+
+      - name: Popular os painéis (syncs)
+        env:
+          PORTAL: ${{ secrets.DEMO_PORTAL_URL }}
+          TOKEN: ${{ secrets.DEMO_CRON_TOKEN }}
+        run: |
+          falhas=0
+          for job in rupturas-sync superestocados-produtos-sync superestocados-vendas-sync validades-curtas-sync \
+                     pescador-sync pescador-pedidos-sync compradores-marcas-sync indicadores-pedidos-layout-snapshot \
+                     layouts-integracao-aviso infraestrutura-aviso; do
+            code=$(curl -s -o /tmp/r.json -w "%{http_code}" -m 300 -X POST "$PORTAL/api/scheduled/$job" \
+              -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json")
+            echo "$job → HTTP $code $(head -c 160 /tmp/r.json)"
+            [ "$code" = "200" ] || falhas=$((falhas+1))
+          done
+          [ "$falhas" = "0" ]

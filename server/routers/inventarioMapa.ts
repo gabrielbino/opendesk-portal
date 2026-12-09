@@ -8,6 +8,7 @@ import { z } from "zod";
 import { protectedProcedure, router } from "../_core/trpc";
 import { requirePermission } from "../permissionMiddleware";
 import { MODULES, ACTIONS } from "@shared/permissions";
+import { FICHA_VAZIA } from "@shared/inventarioMapa";
 import * as db from "../db/inventarioMapa";
 
 // ── Schemas de domínio (espelham @shared/inventarioMapa) ────────────────────
@@ -49,12 +50,31 @@ const setorSchema = z.object({
   tamanho: tamanhoSchema,
 });
 
+/**
+ * Ficha técnica (hardware). Tolerante na entrada: `.default()` em tudo, porque o mesmo schema
+ * valida o JSON de projeto EXPORTADO ANTES desta versão — arquivo antigo não tem o bloco e teria
+ * de ser rejeitado só por isso. Sem ficha = ficha vazia.
+ */
+const equipmentFichaSchema = z
+  .object({
+    fabricante: z.string().max(120).default(""),
+    modelo: z.string().max(160).default(""),
+    serial: z.string().max(120).default(""),
+    processador: z.string().max(160).default(""),
+    memoriaGB: z.number().int().min(0).max(4096).nullable().default(null),
+    disco: z.string().max(120).default(""),
+    ipv4: z.string().max(45).default(""),
+    coletadoEm: z.number().int().nullable().default(null),
+  })
+  .default(() => ({ ...FICHA_VAZIA }));
+
 const equipmentSchema = z.object({
   id: z.string().min(1).max(36),
   tipo: z.literal("Computador"),
   setorId: z.string().max(36).nullable(),
   posicao: posicaoSchema,
   geral: equipmentGeralSchema,
+  ficha: equipmentFichaSchema,
   perifericos: z.array(perifericoSchema),
 });
 

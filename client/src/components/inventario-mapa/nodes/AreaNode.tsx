@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { NodeResizer, type NodeProps } from "@xyflow/react";
 import { Pencil, Trash2, Boxes } from "lucide-react";
+import { contar } from "@/lib/plural";
 import type { Area } from "@shared/inventarioMapa";
 
 export interface AreaNodeData {
@@ -48,7 +49,7 @@ function AreaNodeInner({ data, selected }: NodeProps) {
             {area.nome}
           </span>
           <span className="mr-0.5 text-[11.5px] font-bold" style={{ color: cor }}>
-            {quantidadeSetores} setor(es)
+            {contar(quantidadeSetores, "setor", "setores")}
           </span>
           <button
             className="nodrag rounded p-1 text-muted-foreground hover:bg-black/5 hover:text-foreground"

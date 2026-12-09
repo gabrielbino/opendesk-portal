@@ -1,0 +1,27 @@
+[
+  {
+    "chave": "mapa_compras_produtos",
+    "descricao": "Mapa de Compras (1041): catálogo comprável do estabelecimento (sem bloqueio de compra, com EAN) com venda mês a mês, estoque, pedido, trânsito e o lote mais curto. Parâmetro: cod_estabe (1 = SC, 2 = RS).",
+    "sql_text": "SELECT p.codigo, p.ean, p.ref_fabricante, p.descricao, f.cod_fornecedor, f.fornecedor, f.fabricante, p.qtd_caixa, p.preco_fabrica, p.pmc, s.preco_ult_entrada, s.data_ult_entrada, s.estoque, s.qtd_pedido_compra, s.qtd_em_transito, s.venda_m6, s.venda_m5, s.venda_m4, s.venda_m3, s.venda_m2, s.venda_m1, s.venda_mes_atual, s.lote, s.validade_lote, s.estoque_lote FROM erp_compras_estoque s JOIN erp_compras_produtos p ON p.codigo = s.cod_produto JOIN erp_compras_fabricantes f ON f.cod_fabricante = p.cod_fabricante WHERE s.cod_estabe = :cod_estabe AND p.ativo = 1 AND p.bloqueado_compra = 0 AND p.ean <> '' ORDER BY p.codigo"
+  },
+  {
+    "chave": "mapa_compras_entradas",
+    "descricao": "Mapa de Compras (1042): notas de compra de UM produto nos últimos 12 meses, da mais recente para a mais antiga. Parâmetros: cod_estabe, cod_produto.",
+    "sql_text": "SELECT e.dat_entrada AS Dat_Entrada, e.dat_emissao AS Dat_Emissao, e.nota, e.lote, e.quantidade, e.preco_unitario, e.desconto_perc, e.preco_fabrica FROM erp_compras_entradas e WHERE e.cod_estabe = :cod_estabe AND e.cod_produto = :cod_produto AND e.dat_entrada >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH) ORDER BY e.dat_entrada DESC, e.id DESC"
+  },
+  {
+    "chave": "fornecedores_classificacao",
+    "descricao": "Classificação de Fornecedores: produtos ativos com fabricante, fornecedor, categoria do ERP, NCM, classe tributária e venda de 90 dias (R$, SC + RS). Sem parâmetro.",
+    "sql_text": "SELECT p.codigo AS Cod_Produto, p.descricao AS Descricao, p.cod_fabricante AS Cod_Fabricante, f.fabricante AS Fabricante, f.fornecedor AS Fornecedor, p.categoria_erp AS Categoria_ERP, p.ncm AS NCM, p.cla_tri AS ClaTri, ROUND(COALESCE(SUM((s.venda_m1 + s.venda_m2 + s.venda_m3) * p.preco_fabrica), 0), 2) AS Venda_90d FROM erp_compras_produtos p JOIN erp_compras_fabricantes f ON f.cod_fabricante = p.cod_fabricante LEFT JOIN erp_compras_estoque s ON s.cod_produto = p.codigo WHERE p.ativo = 1 GROUP BY p.codigo, p.descricao, p.cod_fabricante, f.fabricante, f.fornecedor, p.categoria_erp, p.ncm, p.cla_tri ORDER BY p.codigo"
+  },
+  {
+    "chave": "repasses_compras",
+    "descricao": "Repasses: itens de nota de venda faturada de UM CNPJ, com 45 dias de folga para cada lado da emissão. Parâmetros: cnpj (14 dígitos), data_ini e data_fim (dd/mm/aaaa).",
+    "sql_text": "SELECT v.serie, v.nota, v.dat_emissao, v.cod_produto, p.descricao, p.cod_fabricante, v.politica, v.valor FROM erp_compras_notas_venda v JOIN erp_compras_produtos p ON p.codigo = v.cod_produto WHERE v.cnpj = REGEXP_REPLACE(:cnpj, '[^0-9]', '') AND v.dat_emissao BETWEEN DATE_SUB(STR_TO_DATE(:data_ini, '%d/%m/%Y'), INTERVAL 45 DAY) AND DATE_ADD(STR_TO_DATE(:data_fim, '%d/%m/%Y'), INTERVAL 45 DAY) ORDER BY v.dat_emissao, v.nota, v.cod_produto"
+  },
+  {
+    "chave": "repasses_devolucoes",
+    "descricao": "Repasses: itens de nota de devolução de cliente de UM CNPJ, pela data de ENTRADA, com a nota de venda de origem quando houver. Parâmetros: cnpj, data_ini e data_fim (dd/mm/aaaa).",
+    "sql_text": "SELECT d.protocolo, d.nota, d.dat_entrada, d.cod_motivo, d.cod_produto, d.valor, d.serie_origem, d.nota_origem FROM erp_compras_devolucoes d WHERE d.cnpj = REGEXP_REPLACE(:cnpj, '[^0-9]', '') AND d.dat_entrada BETWEEN STR_TO_DATE(:data_ini, '%d/%m/%Y') AND STR_TO_DATE(:data_fim, '%d/%m/%Y') ORDER BY d.dat_entrada, d.protocolo"
+  }
+]

@@ -1,150 +1,81 @@
+/**
+ * Selo **"Aguardando &lt;setor&gt;"** — de quem é a bola no chamado.
+ *
+ * ⚠️ Este arquivo já existiu como teste de fachada: ele declarava `let waitingForDepartment` no
+ * corpo do `it`, reimplementava o `if` ali dentro e afirmava sobre a própria cópia — sem importar
+ * uma linha do código de produção. Pior: afirmava sobre os status **"Resolvido"** e **"Fechado"**,
+ * que não existem neste sistema (o enum é `STATUS_CHAMADO`). Passava verde enquanto o servidor
+ * fazia o oposto do que ele dizia, e foi assim que um chamado concluído chegou à tela do operador
+ * exibindo um "Aguardando Compras" pulsante.
+ *
+ * Agora ele testa `shared/suporteFluxo.ts`, que é de onde as três pontas (servidor, lista e modal)
+ * leem a mesma regra.
+ */
 import { describe, expect, it } from "vitest";
 
-/**
- * Tests for the "Aguardando Retorno" (Waiting for Department) feature.
- * 
- * This feature tracks who last responded to a ticket comment:
- * - When an admin responds → waitingForDepartment = creator's department name
- * - When a user responds → waitingForDepartment = "Suporte/TI"
- * - When ticket is resolved/closed → waitingForDepartment is cleared
- */
+import { STATUS_CHAMADO } from "../shared/suporteIndicadores";
+import {
+  STATUS_SEM_AGUARDO,
+  mostraAguardandoRetorno,
+  statusComportaAguardo,
+} from "../shared/suporteFluxo";
 
-describe("Aguardando Retorno - Schema validation", () => {
-  it("should have waitingForDepartment field in Ticket type", async () => {
+describe("aguardando retorno — colunas no schema", () => {
+  it("o chamado guarda o setor aguardado e quem respondeu por último", async () => {
     const { tickets } = await import("../drizzle/schema");
-    expect(tickets.waitingForDepartment).toBeDefined();
     expect(tickets.waitingForDepartment.name).toBe("waitingForDepartment");
-  });
-
-  it("should have lastRespondentRole field in Ticket type", async () => {
-    const { tickets } = await import("../drizzle/schema");
-    expect(tickets.lastRespondentRole).toBeDefined();
     expect(tickets.lastRespondentRole.name).toBe("lastRespondentRole");
-  });
-
-  it("should have lastRespondentId field in Ticket type", async () => {
-    const { tickets } = await import("../drizzle/schema");
-    expect(tickets.lastRespondentId).toBeDefined();
     expect(tickets.lastRespondentId.name).toBe("lastRespondentId");
-  });
-
-  it("should have lastRespondentName field in Ticket type", async () => {
-    const { tickets } = await import("../drizzle/schema");
-    expect(tickets.lastRespondentName).toBeDefined();
     expect(tickets.lastRespondentName.name).toBe("lastRespondentName");
   });
 });
 
-describe("Aguardando Retorno - Business logic", () => {
-  it("should set waitingForDepartment to 'Suporte/TI' when user responds", () => {
-    // When a regular user responds, the ticket should be waiting for Suporte/TI
-    const userRole = "user";
-    let waitingForDepartment: string | null = null;
+describe("statusComportaAguardo", () => {
+  it("chamado concluído não aguarda ninguém", () => {
+    /* O caso que chegou à tela: encerrado e avaliado, mas com o selo laranja pulsando. */
+    expect(statusComportaAguardo("Concluído")).toBe(false);
+  });
 
-    if (userRole === "user") {
-      waitingForDepartment = "Suporte/TI";
+  it("chamado estacionado com terceiro sai do pingue-pongue", () => {
+    expect(statusComportaAguardo("Em Análise")).toBe(false);
+    expect(statusComportaAguardo("Pendente ERP")).toBe(false);
+  });
+
+  it("chamado em andamento aguarda — é para isso que o selo existe", () => {
+    expect(statusComportaAguardo("Novos")).toBe(true);
+    expect(statusComportaAguardo("Em Andamento")).toBe(true);
+    expect(statusComportaAguardo("Pendente Cliente")).toBe(true);
+  });
+
+  it("resolvido/aguardando validação aguarda: a bola está com o solicitante", () => {
+    expect(statusComportaAguardo("Resolvido / Aguardando Validação")).toBe(true);
+  });
+
+  it("todo status da lista de exceção existe no enum do chamado", () => {
+    /* Sem isto, a lista voltaria a falar de "Resolvido"/"Fechado" — status que não existem — e a
+       regra inteira viraria decoração, como já foi. */
+    for (const status of STATUS_SEM_AGUARDO) {
+      expect(STATUS_CHAMADO).toContain(status);
     }
+  });
+});
 
-    expect(waitingForDepartment).toBe("Suporte/TI");
+describe("mostraAguardandoRetorno", () => {
+  it("sem setor gravado não há selo, qualquer que seja o status", () => {
+    expect(mostraAguardandoRetorno({ waitingForDepartment: null, status: "Em Andamento" })).toBe(
+      false,
+    );
   });
 
-  it("should set waitingForDepartment to department name when admin responds", () => {
-    // When an admin responds, the ticket should be waiting for the creator's department
-    const userRole = "admin";
-    const creatorDepartmentName = "Comercial";
-    let waitingForDepartment: string | null = null;
-
-    if (userRole === "admin") {
-      waitingForDepartment = creatorDepartmentName || "Solicitante";
-    }
-
-    expect(waitingForDepartment).toBe("Comercial");
+  it("mostra o selo enquanto alguém deve resposta", () => {
+    expect(mostraAguardandoRetorno({ waitingForDepartment: "Compras", status: "Novos" })).toBe(true);
   });
 
-  it("should fallback to 'Solicitante' when admin responds and creator has no department", () => {
-    const userRole = "admin";
-    const creatorDepartmentName: string | null = null;
-    let waitingForDepartment: string | null = null;
-
-    if (userRole === "admin") {
-      waitingForDepartment = creatorDepartmentName || "Solicitante";
-    }
-
-    expect(waitingForDepartment).toBe("Solicitante");
-  });
-
-  it("should clear waitingForDepartment when ticket status is Resolvido", () => {
-    const newStatus = "Resolvido";
-    let waitingForDepartment: string | null = "Comercial";
-    let lastRespondentRole: string | null = "admin";
-    let lastRespondentId: number | null = 1;
-    let lastRespondentName: string | null = "Admin User";
-
-    if (newStatus === "Resolvido" || newStatus === "Fechado") {
-      waitingForDepartment = null;
-      lastRespondentRole = null;
-      lastRespondentId = null;
-      lastRespondentName = null;
-    }
-
-    expect(waitingForDepartment).toBeNull();
-    expect(lastRespondentRole).toBeNull();
-    expect(lastRespondentId).toBeNull();
-    expect(lastRespondentName).toBeNull();
-  });
-
-  it("should clear waitingForDepartment when ticket status is Fechado", () => {
-    const newStatus = "Fechado";
-    let waitingForDepartment: string | null = "Suporte/TI";
-    let lastRespondentRole: string | null = "user";
-
-    if (newStatus === "Resolvido" || newStatus === "Fechado") {
-      waitingForDepartment = null;
-      lastRespondentRole = null;
-    }
-
-    expect(waitingForDepartment).toBeNull();
-    expect(lastRespondentRole).toBeNull();
-  });
-
-  it("should NOT clear waitingForDepartment when ticket status is Em Progresso", () => {
-    const newStatus = "Em Progresso";
-    let waitingForDepartment: string | null = "Comercial";
-
-    if (newStatus === "Resolvido" || newStatus === "Fechado") {
-      waitingForDepartment = null;
-    }
-
-    expect(waitingForDepartment).toBe("Comercial");
-  });
-
-  it("should NOT show tag when waitingForDepartment is null", () => {
-    const ticket = {
-      waitingForDepartment: null,
-      status: "Aberto",
-    };
-
-    const shouldShowTag = ticket.waitingForDepartment && ticket.status !== "Resolvido" && ticket.status !== "Fechado";
-    expect(shouldShowTag).toBeFalsy();
-  });
-
-  it("should show tag when waitingForDepartment is set and status is not resolved/closed", () => {
-    const ticket = {
-      waitingForDepartment: "Comercial",
-      status: "Em Progresso",
-    };
-
-    const shouldShowTag = ticket.waitingForDepartment && ticket.status !== "Resolvido" && ticket.status !== "Fechado";
-    expect(shouldShowTag).toBeTruthy();
-  });
-
-  it("should NOT show tag when status is Resolvido even if waitingForDepartment is set", () => {
-    const ticket = {
-      waitingForDepartment: "Comercial",
-      status: "Resolvido",
-    };
-
-    const shouldShowTag = ticket.waitingForDepartment && ticket.status !== "Resolvido" && ticket.status !== "Fechado";
-    expect(shouldShowTag).toBeFalsy();
+  it("chamado concluído com a coluna suja NÃO mostra o selo", () => {
+    /* Rede de segurança para os chamados que já foram encerrados ANTES desta correção: o servidor
+       nunca limpou a coluna deles, e sem esta guarda o histórico inteiro seguiria pulsando. */
+    expect(mostraAguardandoRetorno({ waitingForDepartment: "Compras", status: "Concluído" })).toBe(
+      false,
+    );
   });
 });

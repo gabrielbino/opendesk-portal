@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 import { Button } from "@/components/ui/button";
 import PanelHeader from "@/components/PanelHeader";
 import { Input } from "@/components/ui/input";
@@ -16,10 +17,12 @@ import {
   MONITOR_ITEM_DEFAULTS,
   MONITOR_PANEL_KEYS,
   MONITOR_PANEL_LABELS,
+  MONITOR_PANELS,
   MONITOR_REGION_MODES,
   MONITOR_REGION_MODE_LABELS,
   MONITOR_TOPS,
   type MonitorPanelKey,
+  rotuloAcessoPainel,
   type MonitorRegionMode,
 } from "@shared/monitorTv";
 
@@ -64,7 +67,7 @@ export default function MonitorPlaylists() {
 
   return (
     <div className="min-h-screen w-full bg-[var(--background)]">
-      <div className="mx-auto max-w-6xl space-y-6 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-6")}>
         <PanelHeader
           onBack={() => setLocation("/negocios")}
           backLabel="Gestão de Negócios"
@@ -341,31 +344,42 @@ function PlaylistEditor({ slug, onDeleted }: { slug: string; onDeleted: () => vo
                       ))}
                     </SelectContent>
                   </Select>
+                  {/* A TV mostra o painel com a permissão de quem está logado nela. */}
+                  <p className="mt-1 text-[11px] text-muted-foreground">{rotuloAcessoPainel(it.panelKey)}</p>
                 </div>
 
-                <div className="col-span-2 min-w-0 sm:col-span-1">
-                  <Label className="text-[11px] text-muted-foreground">Modo de região</Label>
-                  <Select value={it.regionMode} onValueChange={(v) => updateItem(idx, { regionMode: v as MonitorRegionMode })}>
-                    <SelectTrigger className="mt-1 w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {MONITOR_REGION_MODES.map((m) => (
-                        <SelectItem key={m} value={m}>{MONITOR_REGION_MODE_LABELS[m]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                {MONITOR_PANELS[it.panelKey].usaRegiao ? (
+                  <>
+                    <div className="col-span-2 min-w-0 sm:col-span-1">
+                      <Label className="text-[11px] text-muted-foreground">Modo de região</Label>
+                      <Select value={it.regionMode} onValueChange={(v) => updateItem(idx, { regionMode: v as MonitorRegionMode })}>
+                        <SelectTrigger className="mt-1 w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {MONITOR_REGION_MODES.map((m) => (
+                            <SelectItem key={m} value={m}>{MONITOR_REGION_MODE_LABELS[m]}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
 
-                <div className="min-w-0">
-                  <Label className="text-[11px] text-muted-foreground">Top</Label>
-                  <Select value={String(it.top)} onValueChange={(v) => updateItem(idx, { top: Number(v) })}>
-                    <SelectTrigger className="mt-1 w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {MONITOR_TOPS.map((t) => (
-                        <SelectItem key={t} value={String(t)}>{t}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                    <div className="min-w-0">
+                      <Label className="text-[11px] text-muted-foreground">Top</Label>
+                      <Select value={String(it.top)} onValueChange={(v) => updateItem(idx, { top: Number(v) })}>
+                        <SelectTrigger className="mt-1 w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {MONITOR_TOPS.map((t) => (
+                            <SelectItem key={t} value={String(t)}>{t}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </>
+                ) : (
+                  // Tela de status: uma tela só, sem recorte por região nem Top.
+                  <p className="col-span-2 self-end pb-2 text-xs text-muted-foreground">
+                    Tela única — região e Top não se aplicam.
+                  </p>
+                )}
 
                 <div className="min-w-0">
                   <Label className="text-[11px] text-muted-foreground">Tempo (s)</Label>

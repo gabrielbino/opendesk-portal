@@ -2,13 +2,17 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { FolderCog, MessageSquare, Pencil, Plus, Search, X } from "lucide-react";
 
+import { contar, plural } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
+  DialogComRodape,
   DialogContent,
+  DialogCorpo,
   DialogDescription,
   DialogHeader,
+  DialogRodapeAlvo,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -40,10 +44,12 @@ export interface ConfigModalProps {
 export default function ConfigModal({ open, onOpenChange, configs, onChanged }: ConfigModalProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] w-[96vw] max-w-2xl overflow-y-auto">
-        <DialogHeader>
+      {/* Cabeçalho + abas fixos, corpo rolável e rodapé fixo (onde o formulário da integração
+          entrega Salvar/Cancelar/Excluir) — ver o bloco "Modal com rodapé fixo" em ui/dialog. */}
+      <DialogContent padded={false} className="flex flex-col gap-0 overflow-hidden sm:max-w-xl">
+        <DialogHeader className="shrink-0 px-4 pt-4 pr-10 sm:px-6 sm:pt-6 sm:pr-12">
           <DialogTitle className="flex items-center gap-2">
-            <FolderCog className="h-5 w-5 text-indigo-600" />
+            <FolderCog className="h-5 w-5 shrink-0 text-indigo-600" />
             Configurar o Monitor de Integrações
           </DialogTitle>
           <DialogDescription>
@@ -51,17 +57,24 @@ export default function ConfigModal({ open, onOpenChange, configs, onChanged }: 
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="caminhos" className="mt-2">
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="caminhos">Caminhos</TabsTrigger>
-            <TabsTrigger value="destinos">Destinos WhatsApp</TabsTrigger>
-          </TabsList>
-          <TabsContent value="caminhos" className="mt-4">
-            <CaminhosTab configs={configs} onChanged={onChanged} />
-          </TabsContent>
-          <TabsContent value="destinos" className="mt-4">
-            <DestinosTab onChanged={onChanged} />
-          </TabsContent>
+        <Tabs defaultValue="caminhos" className="flex min-h-0 flex-1 flex-col gap-0">
+          <div className="shrink-0 border-b px-4 pt-3 pb-3 sm:px-6">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="caminhos">Caminhos</TabsTrigger>
+              <TabsTrigger value="destinos">Destinos WhatsApp</TabsTrigger>
+            </TabsList>
+          </div>
+          <DialogComRodape>
+            <DialogCorpo>
+              <TabsContent value="caminhos" className="mt-0">
+                <CaminhosTab configs={configs} onChanged={onChanged} />
+              </TabsContent>
+              <TabsContent value="destinos" className="mt-0">
+                <DestinosTab onChanged={onChanged} />
+              </TabsContent>
+            </DialogCorpo>
+            <DialogRodapeAlvo />
+          </DialogComRodape>
         </Tabs>
       </DialogContent>
     </Dialog>
@@ -100,7 +113,10 @@ function CaminhosTab({ configs, onChanged }: { configs: ConfigRow[]; onChanged: 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">{configs.length} integração(ões) cadastrada(s)</p>
+        <p className="text-sm text-muted-foreground">
+          {contar(configs.length, "integração", "integrações")}{" "}
+          {plural(configs.length, "cadastrada", "cadastradas")}
+        </p>
         <Button size="sm" onClick={() => setEditando("novo")}>
           <Plus className="mr-1 h-4 w-4" />
           Nova integração

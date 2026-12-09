@@ -5,6 +5,9 @@ import { eq } from "drizzle-orm";
 import * as XLSX from "xlsx";
 
 import { ACTIONS, MODULES } from "@shared/permissions";
+import { hojeSP } from "@shared/datas";
+import { celulaDia } from "@shared/planilha";
+import { eansPorCodigo, regioesDe } from "../eanProdutos";
 import { protectedProcedure, router } from "../_core/trpc";
 import { requirePermission } from "../permissionMiddleware";
 import {
@@ -251,19 +254,13 @@ export const superestocadosRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "Nenhum produto selecionado para exportação." });
       }
 
-      // Formata data ISO (YYYY-MM-DD) para padrão BR (DD/MM/YYYY).
-      const formatDateBR = (iso: string | null | undefined) => {
-        if (!iso) return "-";
-        const [y, m, d] = iso.split("-");
-        if (!y || !m || !d) return iso;
-        return `${d}/${m}/${y}`;
-      };
-
       // Montar cabeçalho — ordem coerente com a tabela do painel.
       // Vendas diárias invertidas (mais recente à esquerda).
       const reversedDates = [...input.recentDates].reverse();
+      const eans = await eansPorCodigo(regioesDe(input.region), selectedProducts.map((p) => p.codigo));
       const headers = [
         "Código",
+        "EAN",
         "Produto",
         "Fornecedor",
         "Comprador",
@@ -314,6 +311,7 @@ export const superestocadosRouter = router({
 
         return [
           p.codigo,
+          eans.get(p.codigo) ?? "",
           p.nomeProduto,
           p.fornecedor,
           p.comprador ?? "Não atribuído",
@@ -324,7 +322,7 @@ export const superestocadosRouter = router({
           idealUsado,
           p.lote?.estoqueLote ?? 0,
           p.lote?.codLote ?? "-",
-          formatDateBR(p.lote?.vencimentoLote),
+          celulaDia(p.lote?.vencimentoLote),
           p.valorCusto != null ? p.valorCusto.toFixed(2) : "0.00",
           p.precoPolitica != null ? p.precoPolitica.toFixed(2) : "-",
           excessoReais.toFixed(2),
@@ -335,8 +333,8 @@ export const superestocadosRouter = router({
           p.qtdVenda2MesesAnterior ?? 0,
           p.diasEstoque,
           coberturaLabel,
-          p.dataUltimaCompra ?? "-",
-          p.dataUltimaTransferencia ? formatDateBR(p.dataUltimaTransferencia) : "-",
+          celulaDia(p.dataUltimaCompra),
+          celulaDia(p.dataUltimaTransferencia),
           p.diasSemVenda,
           ...reversedDates.map((d) => p.vendasRecentes[d] ?? 0),
         ];
@@ -347,6 +345,7 @@ export const superestocadosRouter = router({
 
       // Largura por nome de coluna — resiste a reordenação e inclusão de novas.
       const colWidths: Record<string, number> = {
+        "EAN": 16,
         "Produto": 40,
         "Fornecedor": 28,
         "Comprador": 18,
@@ -369,7 +368,7 @@ export const superestocadosRouter = router({
 
       return {
         base64,
-        filename: `superestocados_${input.region}_${new Date().toISOString().split("T")[0]}.xlsx`,
+        filename: `superestocados_${input.region}_${hojeSP()}.xlsx`,
       };
     }),
 

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { contar, plural } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import SubmodulePage from "@/components/templates/SubmodulePage";
 import { Bug, CheckCircle2, AlertTriangle, Info, Filter, RefreshCw } from "lucide-react";
@@ -96,7 +97,7 @@ export default function AdminErrorLogs() {
         <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-50 border border-red-200">
           <AlertTriangle size={16} className="text-red-500" />
           <span className="text-sm font-medium text-red-700">
-            {totalUnresolved} erro{totalUnresolved !== 1 ? "s" : ""} pendente{totalUnresolved !== 1 ? "s" : ""}
+            {contar(totalUnresolved, "erro", "erros")} {plural(totalUnresolved, "pendente", "pendentes")}
           </span>
         </div>
         {unresolvedCounts.map((m) => (

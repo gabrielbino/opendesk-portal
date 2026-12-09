@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, notInArray
 
 import { campanhaHistorico, historicoVendas, loteSuperestoque, superestoque, superestocadosPermanencia, superestocadosResumoSemanal } from "../../drizzle/schema";
 import { getDb } from "../db";
+import { dataSql, somaSql } from "./sqlAgregados";
 import {
   formatDayMonthLabelFromIso,
   normalizeIsoDateString,
@@ -38,8 +39,8 @@ async function getRegionStatusMap(db: NonNullable<Awaited<ReturnType<typeof getD
   const productStatusRows = await db
     .select({
       region: superestoque.region,
-      totalProdutos: sql<number>`count(*)`,
-      ultimaAtualizacao: sql<Date | null>`max(${superestoque.updatedAt})`,
+      totalProdutos: somaSql(sql`count(*)`),
+      ultimaAtualizacao: dataSql(sql`max(${superestoque.updatedAt})`),
     })
     .from(superestoque)
     .groupBy(superestoque.region);
@@ -47,7 +48,7 @@ async function getRegionStatusMap(db: NonNullable<Awaited<ReturnType<typeof getD
   const salesStatusRows = await db
     .select({
       region: superestoque.region,
-      ultimoUploadVendas: sql<Date | null>`max(${historicoVendas.updatedAt})`,
+      ultimoUploadVendas: dataSql(sql`max(${historicoVendas.updatedAt})`),
     })
     .from(historicoVendas)
     .innerJoin(superestoque, eq(historicoVendas.superestoqueId, superestoque.id))
@@ -264,7 +265,7 @@ async function getSingleRegionDashboard(region: RegionKey): Promise<RegionDashbo
           .select({
             superestoqueId: historicoVendas.superestoqueId,
             dataVenda: historicoVendas.dataVenda,
-            quantidade: sql<number>`sum(${historicoVendas.quantidade})`,
+            quantidade: somaSql(sql`sum(${historicoVendas.quantidade})`),
           })
           .from(historicoVendas)
           .where(
@@ -370,7 +371,7 @@ export async function getProductPanorama(productId: number): Promise<ProductPano
     db
       .select({
         dataVenda: historicoVendas.dataVenda,
-        quantidade: sql<number>`sum(${historicoVendas.quantidade})`,
+        quantidade: somaSql(sql`sum(${historicoVendas.quantidade})`),
       })
       .from(historicoVendas)
       .where(eq(historicoVendas.superestoqueId, productId))
@@ -610,11 +611,11 @@ export async function getSalesDatesCount(region: RegionKey): Promise<number> {
 
   const productIds = regionProducts.map((p) => p.id);
   const result = await db
-    .select({ count: sql<number>`count(distinct ${historicoVendas.dataVenda})` })
+    .select({ count: somaSql(sql`count(distinct ${historicoVendas.dataVenda})`) })
     .from(historicoVendas)
     .where(inArray(historicoVendas.superestoqueId, productIds));
 
-  return Number(result[0]?.count ?? 0);
+  return result[0]?.count ?? 0;
 }
 
 import { getSuperestocadosParams } from "./parametros";
@@ -1740,11 +1741,13 @@ async function resumoLiveRegiao(
   region: RegionKey,
 ): Promise<ResumoLive> {
   const somaBalde = (tipo: "medicamento" | "nao_medicamento", comVenda: boolean) =>
-    sql<number>`COALESCE(SUM(CASE WHEN ${superestoque.tipoProduto} = ${tipo} AND ${superestoque.vendaMedia} ${comVenda ? sql`>= 1` : sql`< 1`} THEN ${superestoque.valorCusto} ELSE 0 END), 0)`;
+    somaSql(
+      sql`COALESCE(SUM(CASE WHEN ${superestoque.tipoProduto} = ${tipo} AND ${superestoque.vendaMedia} ${comVenda ? sql`>= 1` : sql`< 1`} THEN ${superestoque.valorCusto} ELSE 0 END), 0)`,
+    );
   const [row] = await db
     .select({
-      valor: sql<number>`COALESCE(SUM(${superestoque.valorCusto}), 0)`,
-      qtd: sql<number>`COUNT(*)`,
+      valor: somaSql(sql`COALESCE(SUM(${superestoque.valorCusto}), 0)`),
+      qtd: somaSql(sql`COUNT(*)`),
       med: somaBalde("medicamento", true),
       medZ: somaBalde("medicamento", false),
       naoMed: somaBalde("nao_medicamento", true),

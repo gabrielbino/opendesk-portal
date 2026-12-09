@@ -98,6 +98,6 @@ From
 Vende ve 
 left join GEREN ge on ve.Cod_Gerencia = ge.Codigo
 where ve.codigo in ((select distinct cod_vendedor from NFSCB where Dat_Emissao > getdate() - 10))
-and ge.descricao in ('GVSC CAPITAL','GVSC OESTE','GVSC NORTE','GV KA MICHEL')
+and ge.descricao in ('GVSC CAPITAL','GVSC OESTE','GVSC NORTE','GV KEY ACCOUNT')
 ) a
 where Dia1+Dia2+Dia3+Dia4+Dia5 > 0

@@ -9,7 +9,7 @@ function createAuthContext(overrides?: Partial<AuthenticatedUser>): { ctx: TrpcC
     id: 1,
     openId: "test-user-openid",
     email: "daniel@opendesk.com",
-    name: "Daniel TI",
+    name: "Suporte TI",
     loginMethod: "manus",
     role: "admin",
     createdAt: new Date(),

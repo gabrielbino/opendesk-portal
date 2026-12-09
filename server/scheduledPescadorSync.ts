@@ -2,26 +2,35 @@ import type { Request, Response } from "express";
 import { isScheduledAuthorized } from "./_core/cronAuth";
 import { syncPescador } from "./pescadorApiSync";
 
-/**
- * Scheduled handler: sincroniza a Triagem do Pescador via API OpenDesk.
- * Chamado pelo agendador do Manus (cron). Pode reusar a grade dos demais syncs.
- *
- * Path: POST /api/scheduled/pescador-sync
- */
-export async function pescadorSyncHandler(req: Request, res: Response) {
-  try {
-    if (!(await isScheduledAuthorized(req))) {
-      return res.status(403).json({ error: "cron-only" });
-    }
+type Partes = Parameters<typeof syncPescador>[0];
 
-    const result = await syncPescador();
-    console.log("[PescadorSync]", JSON.stringify(result));
-    return res.json({ ...result, timestamp: new Date().toISOString() });
-  } catch (error) {
-    console.error("[PescadorSync] Handler error:", error);
-    return res.status(500).json({
-      error: error instanceof Error ? error.message : "Unknown error",
-      timestamp: new Date().toISOString(),
-    });
-  }
+/**
+ * Handlers agendados do Pescador. Cada um roda só as suas partes; o botão Atualizar roda todas.
+ *
+ *   POST /api/scheduled/pescador-sync          → Triagem (4×/dia, ver deploy/cron-scheduled)
+ *   POST /api/scheduled/pescador-pedidos-sync  → Pedidos e Histórico (07:45 e 15:15 BRT — o nome
+ *                                                ficou o de antes para não mexer na grade da VM)
+ *
+ * Responde 500 quando a parte falha, para o erro aparecer no log do agendador.
+ */
+function handler(nome: string, partes: Partes) {
+  return async (req: Request, res: Response) => {
+    try {
+      if (!(await isScheduledAuthorized(req))) {
+        return res.status(403).json({ error: "cron-only" });
+      }
+      const result = await syncPescador(partes);
+      console.log(`[${nome}]`, JSON.stringify(result));
+      return res.status(result.ok ? 200 : 500).json({ ...result, timestamp: new Date().toISOString() });
+    } catch (error) {
+      console.error(`[${nome}] Handler error:`, error);
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : "Unknown error",
+        timestamp: new Date().toISOString(),
+      });
+    }
+  };
 }
+
+export const pescadorSyncHandler = handler("PescadorSync", { triagem: true, pedidos: false, historico: false });
+export const pescadorPedidosSyncHandler = handler("PescadorPedidosSync", { triagem: false, pedidos: true, historico: true });

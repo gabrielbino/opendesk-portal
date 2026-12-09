@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { trpc } from '@/lib/trpc';
 import { useAuth } from '@/_core/hooks/useAuth';
-import { X, Send, Paperclip, AlertCircle, CheckCircle, Clock, Pause, XCircle, User, Briefcase, Tag, Calendar, Loader2, Download, Eye, Trash2 } from 'lucide-react';
+import { X, Send, Paperclip, AlertCircle, CheckCircle, Clock, Pause, XCircle, User, Briefcase, Building2, Tag, Calendar, Loader2, Download, Eye, Trash2 } from 'lucide-react';
 import { FileUpload } from './FileUpload';
 import { AttachmentPreview } from './AttachmentPreview';
+import { UserAvatarById } from './UserAvatar';
 import { motion } from 'framer-motion';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -19,8 +20,16 @@ import {
 } from '@/components/ui/alert-dialog';
 import type { Ticket } from '@/pages/Dashboard';
 import MentionInput, { renderMentionText } from './MentionInput';
+import {
+  BotaoEscolherImagem,
+  GaleriaDeImagens,
+  ImagensSelecionadas,
+} from './ImagensAnexadas';
+import { enviarImagens, useImagensColadas } from '@/hooks/useImagensColadas';
 import { useTicketView } from '@/contexts/TicketViewContext';
 import TicketEvaluationModal from './TicketEvaluationModal';
+import { ehAutoAtendimento, mostraAguardandoRetorno } from '@shared/suporteFluxo';
+import { CATEGORIAS_CHAMADO } from '@shared/suporteIndicadores';
 
 
 interface TicketDetailModalProps {
@@ -64,8 +73,18 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
   const [mentionIds, setMentionIds] = useState<number[]>([]);
   const [selectedStatus, setSelectedStatus] = useState(ticket.status);
   const [selectedPriority, setSelectedPriority] = useState(ticket.priority);
-  const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(ticket.departmentId);
+  const [selectedCategory, setSelectedCategory] = useState(ticket.category);
   const [selectedAssigned, setSelectedAssigned] = useState(ticket.assignedToName || '');
+  /*
+    Os campos acima respondem NA HORA ao clique; quando o chamado gravado chega (ou muda por
+    outra tela, como o kanban), eles passam a mostrar o que está no banco. Sem isso a modal
+    ficava presa ao valor de quando abriu: "Em Análise" destacado num chamado já resolvido, e o
+    próximo clique agia sobre esse estado velho.
+  */
+  useEffect(() => setSelectedStatus(ticket.status), [ticket.status]);
+  useEffect(() => setSelectedPriority(ticket.priority), [ticket.priority]);
+  useEffect(() => setSelectedCategory(ticket.category), [ticket.category]);
+  useEffect(() => setSelectedAssigned(ticket.assignedToName || ''), [ticket.assignedToName]);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [commentToDelete, setCommentToDelete] = useState<number | null>(null);
 
@@ -79,7 +98,8 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
   const { data: attachments = [], refetch: refetchAttachments } = trpc.attachments.list.useQuery({ ticketId: ticket.id });
 
   // Fetch users and departments for dropdowns
-  const { data: users = [] } = trpc.userManagement.listAll.useQuery();
+  /* Seletor padrão do portal: só usuários ATIVOS — ver `getUsuariosAtivos` no servidor. */
+  const { data: users = [] } = trpc.users.list.useQuery();
   const { data: departments = [] } = trpc.departments.list.useQuery();
 
   // Mutations
@@ -97,8 +117,11 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
     onSuccess: () => {
       setCommentText('');
       setMentionIds([]);
+      imagens.limpar();
       refetchComments();
       refetchActivities();
+      /* As imagens do comentário SÃO anexos: sem este refetch elas só apareceriam ao reabrir. */
+      refetchAttachments();
       onUpdate?.();
       toast.success('Comentário adicionado');
     },
@@ -147,12 +170,21 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
     });
   };
 
-  const handleDepartmentChange = (newDepartmentId: number | null) => {
-    setSelectedDepartmentId(newDepartmentId);
-    updateTicketMutation.mutate({
-      id: ticket.id,
-      departmentId: newDepartmentId,
-    });
+  /*
+    Categoria: só admin corrige (nov/2026) — adequar a categoria ao que a solicitação de fato
+    pede. O servidor recusa para os demais; aqui o campo nem vira editável. Em caso de erro, volta
+    ao valor gravado em vez de exibir uma categoria que não foi salva.
+  */
+  const handleCategoryChange = (newCategory: string) => {
+    if (!isAdmin || newCategory === ticket.category) return;
+    setSelectedCategory(newCategory);
+    updateTicketMutation.mutate(
+      { id: ticket.id, category: newCategory as (typeof CATEGORIAS_CHAMADO)[number] },
+      {
+        onSuccess: () => toast.success(`Categoria alterada para "${newCategory}"`),
+        onError: () => setSelectedCategory(ticket.category),
+      },
+    );
   };
 
   const handleAssignChange = (newAssigned: string) => {
@@ -165,14 +197,40 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
     });
   };
 
+  /* Imagens do PRÓXIMO comentário (Ctrl+V, botão de colar ou seletor) — ver `useImagensColadas`. */
+  const imagens = useImagensColadas();
+  const [enviandoImagens, setEnviandoImagens] = useState(false);
+  /* O comentário fica ocupado durante o upload TAMBÉM: sem isso o botão de enviar continuaria
+     ativo enquanto a imagem sobe, e um duplo clique postaria o comentário duas vezes. */
+  const comentarioOcupado = addCommentMutation.isPending || enviandoImagens;
+
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
+    if (!commentText.trim() || enviandoImagens) return;
+
+    /*
+      As imagens sobem ANTES da mutation e entram nela como metadado: assim o comentário e os
+      anexos nascem na mesma operação. Se o upload falhar, nada é postado — melhor do que um
+      comentário dizendo "segue o print" sem print.
+    */
+    let enviadas: Awaited<ReturnType<typeof enviarImagens>> = [];
+    if (imagens.itens.length > 0) {
+      setEnviandoImagens(true);
+      try {
+        enviadas = await enviarImagens({ ticketId: ticket.id }, imagens.itens);
+      } catch (erro) {
+        toast.error(erro instanceof Error ? erro.message : 'Erro ao enviar a imagem');
+        return;
+      } finally {
+        setEnviandoImagens(false);
+      }
+    }
 
     addCommentMutation.mutate({
       ticketId: ticket.id,
       content: commentText,
       mentions: mentionIds.length > 0 ? mentionIds : undefined,
+      imagens: enviadas.length > 0 ? enviadas : undefined,
     });
   };
 
@@ -195,11 +253,28 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
     document.body.removeChild(link);
   };
 
+  /*
+    Um anexo com `commentId` pertence ao COMENTÁRIO e aparece dentro dele; sem `commentId` é anexo
+    do chamado e fica na lista da direita, como sempre foi. A separação é aqui, no cliente, porque
+    a consulta que já existe traz os dois — repartir no servidor custaria uma segunda ida por
+    comentário (N+1) para arrumar o que um `filter` resolve.
+  */
+  const anexosDoChamado = attachments.filter((a) => a.commentId == null);
+  const imagensPorComentario = new Map<number, typeof attachments>();
+  for (const anexo of attachments) {
+    if (anexo.commentId == null || !anexo.mimeType?.startsWith('image/')) continue;
+    const lista = imagensPorComentario.get(anexo.commentId) ?? [];
+    lista.push(anexo);
+    imagensPorComentario.set(anexo.commentId, lista);
+  }
+
   const statusColor = statusColors[ticket.status] || statusColors['Novos'];
 
   // Regras de status por papel
   const isTicketCreator = user?.id === ticket.createdById;
   const [showEvaluationModal, setShowEvaluationModal] = useState(false);
+  /* Registro de atividade (abri para mim): resolver já encerra, sem validação nem avaliação. */
+  const autoAtendimento = ehAutoAtendimento(ticket);
 
   // Status visíveis para admin: todos exceto 'Concluído'
   const adminStatuses = ['Novos', 'Em Andamento', 'Pendente Cliente', 'Em Análise', 'Pendente ERP', 'Resolvido / Aguardando Validação'];
@@ -239,7 +314,7 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
                 </span>
               </div>
               <h2 className="text-base sm:text-lg font-bold text-foreground tracking-tight truncate">{ticket.title}</h2>
-              {ticket.waitingForDepartment && ticket.status !== 'Em Análise' && ticket.status !== 'Pendente ERP' && (
+              {mostraAguardandoRetorno(ticket) && (
                 <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-orange-100 text-orange-700 border border-orange-200 animate-pulse">
                   <Clock size={12} />
                   Aguardando {ticket.waitingForDepartment}
@@ -286,9 +361,7 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
                     <div key={comment.id} className="bg-card border border-border rounded-xl p-3.5">
                       <div className="flex items-center justify-between mb-1.5">
                         <div className="flex items-center gap-2">
-                          <div className="w-6 h-6 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-[10px] font-bold text-white shrink-0">
-                            {comment.authorName.charAt(0).toUpperCase()}
-                          </div>
+                          <UserAvatarById userId={comment.authorId} name={comment.authorName} className="h-6 w-6 shrink-0" fallbackClassName="text-[10px]" />
                           <span className="text-sm font-medium text-foreground">{comment.authorName}</span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -307,6 +380,10 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
                         </div>
                       </div>
                       <p className="text-sm text-muted-foreground pl-8">{renderMentionText(comment.content)}</p>
+                      <GaleriaDeImagens
+                        imagens={imagensPorComentario.get(comment.id) ?? []}
+                        className="mt-2 pl-8"
+                      />
                     </div>
                   ))
                 )}
@@ -314,25 +391,39 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
 
               {/* Add Comment Form */}
               <form onSubmit={handleAddComment} className="relative">
+                <ImagensSelecionadas
+                  itens={imagens.itens}
+                  onRemover={imagens.remover}
+                  desabilitado={comentarioOcupado}
+                />
                 <div className="flex gap-2 items-end">
                   <div className="flex-1">
                     <MentionInput
                       value={commentText}
                       onChange={setCommentText}
                       onMentionsChange={setMentionIds}
-                      placeholder="Escreva um comentário... Use @ para mencionar alguém"
+                      onPaste={imagens.aoColar}
+                      placeholder="Escreva um comentário... Use @ para mencionar e Ctrl+V para colar uma imagem"
                       className="w-full rounded-xl bg-card border border-border text-foreground placeholder-muted-foreground/60 focus:outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/20 transition-all"
-                      disabled={addCommentMutation.isPending}
+                      disabled={comentarioOcupado}
                       rows={2}
                     />
                   </div>
-                  <button
-                    type="submit"
-                    disabled={addCommentMutation.isPending || !commentText.trim()}
-                    className="p-3 rounded-xl bg-primary text-primary-foreground hover:opacity-90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-                  >
-                    {addCommentMutation.isPending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-                  </button>
+                  {/* Entradas de imagem + enviar, na ordem em que se usa. */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <BotaoEscolherImagem
+                      onEscolher={(arquivos) => arquivos && imagens.adicionar(Array.from(arquivos))}
+                      desabilitado={comentarioOcupado || imagens.restantes === 0}
+                    />
+                    <button
+                      type="submit"
+                      disabled={comentarioOcupado || !commentText.trim()}
+                      title="Enviar comentário"
+                      className="p-3 rounded-xl bg-primary text-primary-foreground hover:opacity-90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {comentarioOcupado ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>
@@ -379,7 +470,11 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
                           : 'bg-card border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground'
                       } disabled:opacity-50`}
                     >
-                      {status === 'Resolvido / Aguardando Validação' ? 'Resolvido' : status}
+                      {status === 'Resolvido / Aguardando Validação'
+                        ? autoAtendimento
+                          ? 'Resolver e concluir'
+                          : 'Resolvido'
+                        : status}
                     </button>
                   ))}
                 </div>
@@ -396,17 +491,24 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
                     {selectedStatus}
                   </div>
 
-                  {/* Botão de concluir: somente se for o solicitante e status for 'Resolvido / Aguardando Validação' */}
-                  {isTicketCreator && ticket.status === 'Resolvido / Aguardando Validação' && (
-                    <button
-                      onClick={() => setShowEvaluationModal(true)}
-                      className="w-full px-3 py-2.5 rounded-lg text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-all flex items-center justify-center gap-2"
-                    >
-                      <CheckCircle size={14} />
-                      Concluir e Avaliar Atendimento
-                    </button>
-                  )}
                 </div>
+              )}
+
+              {/*
+                Concluir e avaliar é do SOLICITANTE — inclusive quando ele é admin.
+                ⚠️ Este bloco ficava dentro do `!isAdmin` acima, então quem abrisse um chamado
+                sendo admin nunca via o botão: o chamado ficava preso em "Aguardando Validação"
+                e o aviso de pendências cutucava para sempre. Auto-atendimento nem chega aqui —
+                o servidor já encerra ao resolver (ver shared/suporteFluxo.ts).
+              */}
+              {isTicketCreator && ticket.status === 'Resolvido / Aguardando Validação' && (
+                <button
+                  onClick={() => setShowEvaluationModal(true)}
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-700 transition-all hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+                >
+                  <CheckCircle size={14} />
+                  Concluir e Avaliar Atendimento
+                </button>
               )}
             </div>
 
@@ -434,26 +536,55 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 block">Categoria</label>
-                <div className="flex items-center gap-2 text-foreground bg-card px-3 py-2 rounded-lg border border-border text-sm">
-                  <Tag size={14} className="text-muted-foreground shrink-0" />
-                  {ticket.category}
-                </div>
+                <label
+                  htmlFor="ticket-categoria"
+                  className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 block"
+                >
+                  Categoria
+                </label>
+                {isAdmin ? (
+                  /* Mesmo desenho dos vizinhos (Prioridade/Setor/Responsável), com o ícone da
+                     versão de leitura dentro do campo — editar não muda a cara do dado. */
+                  <div className="relative">
+                    <Tag
+                      size={14}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                    />
+                    <select
+                      id="ticket-categoria"
+                      value={selectedCategory}
+                      onChange={(e) => handleCategoryChange(e.target.value)}
+                      disabled={updateTicketMutation.isPending}
+                      className="w-full pl-8 pr-3 py-2 rounded-lg bg-card border border-border text-foreground focus:outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/20 transition-colors text-sm"
+                    >
+                      {CATEGORIAS_CHAMADO.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-foreground bg-card px-3 py-2 rounded-lg border border-border text-sm">
+                    <Tag size={14} className="text-muted-foreground shrink-0" />
+                    {ticket.category}
+                  </div>
+                )}
               </div>
 
               <div>
                 <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 block">Setor</label>
-                <select
-                  value={selectedDepartmentId?.toString() || ""}
-                  onChange={(e) => handleDepartmentChange(e.target.value ? parseInt(e.target.value) : null)}
-                  disabled={updateTicketMutation.isPending}
-                  className="w-full px-3 py-2 rounded-lg bg-card border border-border text-foreground focus:outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/20 transition-colors text-sm"
+                {/* Só leitura para todos (nov/2026): é o setor de quem abriu, gravado na abertura.
+                    Setor errado se corrige no cadastro da pessoa, não no chamado. */}
+                <div
+                  title="Setor de quem abriu o chamado"
+                  className="flex items-center gap-2 text-foreground bg-card px-3 py-2 rounded-lg border border-border text-sm"
                 >
-                  <option value="">Sem setor</option>
-                  {departments.map(dept => (
-                    <option key={dept.id} value={dept.id}>{dept.name}</option>
-                  ))}
-                </select>
+                  <Building2 size={14} className="text-muted-foreground shrink-0" />
+                  <span className="truncate">
+                    {departments.find((d) => d.id === ticket.departmentId)?.name ?? 'Sem setor'}
+                  </span>
+                </div>
               </div>
 
               <div>
@@ -484,10 +615,10 @@ export default function TicketDetailModal({ ticket, onClose, onUpdate }: TicketD
             <div>
               <div className="flex justify-between items-center mb-2.5">
                 <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Anexos</label>
-                <span className="bg-muted text-foreground px-1.5 py-0.5 rounded text-[10px] font-medium">{attachments.length}</span>
+                <span className="bg-muted text-foreground px-1.5 py-0.5 rounded text-[10px] font-medium">{anexosDoChamado.length}</span>
               </div>
               <div className="space-y-1.5 mb-3">
-                {attachments.map((attachment) => (
+                {anexosDoChamado.map((attachment) => (
                   <div key={attachment.id} className="flex items-center gap-2.5 p-2.5 rounded-lg bg-card border border-border hover:border-blue-200 transition-colors group">
                     <div className="p-1.5 rounded-md bg-blue-50 text-blue-600 shrink-0">
                       <Paperclip size={14} />

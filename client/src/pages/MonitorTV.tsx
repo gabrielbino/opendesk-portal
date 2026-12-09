@@ -5,14 +5,19 @@ import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
 import type { RankingRegion } from "@/components/RankingTV";
 import {
   MONITOR_PANEL_KEYS,
+  MONITOR_PANEL_KEYS_PADRAO_URL,
   MONITOR_PANEL_LABELS,
   MONITOR_REGION_MODES,
   MONITOR_REGION_MODE_EXPANSION,
   MONITOR_REGION_MODE_LABELS,
   isMonitorPanelKey,
+  podeVerPainel,
+  regioesDoItem,
+  rotuloAcessoPainel,
   type MonitorPanelKey,
   type MonitorRegionMode,
 } from "@shared/monitorTv";
@@ -40,7 +45,7 @@ type Slide = { key: MonitorPanelKey; region: RankingRegion; top: number; dwellSe
 
 function parseUrlParams(search: string) {
   const p = new URLSearchParams(search);
-  const paineis = (p.get("paineis") ?? MONITOR_PANEL_KEYS.join(","))
+  const paineis = (p.get("paineis") ?? MONITOR_PANEL_KEYS_PADRAO_URL.join(","))
     .split(",")
     .map((s) => s.trim())
     .filter(isMonitorPanelKey);
@@ -50,7 +55,7 @@ function parseUrlParams(search: string) {
   const seg = Math.max(5, Number(p.get("seg")) || 30);
   return {
     playlist: p.get("playlist")?.trim() || null,
-    paineis: paineis.length ? paineis : [...MONITOR_PANEL_KEYS],
+    paineis: paineis.length ? paineis : MONITOR_PANEL_KEYS_PADRAO_URL,
     regiao,
     top,
     seg,
@@ -95,7 +100,7 @@ export default function MonitorTV() {
       return pl.itens
         .filter((it) => it.enabled && isMonitorPanelKey(it.panelKey))
         .flatMap((it) =>
-          MONITOR_REGION_MODE_EXPANSION[it.regionMode].map((region) => ({
+          regioesDoItem(it.panelKey, it.regionMode).map((region) => ({
             key: it.panelKey,
             region,
             top: it.top,
@@ -104,7 +109,7 @@ export default function MonitorTV() {
         );
     }
     return paineis.flatMap((key) =>
-      MONITOR_REGION_MODE_EXPANSION[regiao].map((region) => ({ key, region, top, dwellSeconds: seg })),
+      regioesDoItem(key, regiao).map((region) => ({ key, region, top, dwellSeconds: seg })),
     );
   }, [playlistMode, playlistQuery.data, paineis, regiao, top, seg]);
 
@@ -175,7 +180,11 @@ export default function MonitorTV() {
   }, []);
 
   const slide = slides.length ? slides[idx % slides.length] : null;
-  const Panel = slide ? TV_PANELS[slide.key].View : null;
+  const Panel = slide ? TV_PANELS[slide.key] : null;
+  // Mesmo gate da rota standalone do painel. Sem ele a consulta volta FORBIDDEN e a tela fica
+  // vazia sem dizer por quê — o slide segue no tempo dele, mas explica o que falta à conta da TV.
+  const { user } = useAuth();
+  const semAcesso = slide !== null && !podeVerPainel(user, slide.key);
 
   // Mensagem central quando não há slide (loading / playlist inexistente / vazia).
   const mensagemVazia = (() => {
@@ -189,7 +198,14 @@ export default function MonitorTV() {
 
   return (
     <div className="relative h-screen w-full overflow-hidden bg-slate-950 text-white">
-      {slide && Panel ? (
+      {slide && semAcesso ? (
+        <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+          <p className="text-3xl font-semibold text-slate-300">{MONITOR_PANEL_LABELS[slide.key]}</p>
+          <p className="text-xl text-slate-500">
+            A conta logada nesta TV não tem acesso a este painel. {rotuloAcessoPainel(slide.key)}.
+          </p>
+        </div>
+      ) : slide && Panel ? (
         <SlideBoundary key={`${slide.key}-${slide.region}-${idx}`}>
           <Panel regiao={slide.region} top={slide.top} embedded />
         </SlideBoundary>

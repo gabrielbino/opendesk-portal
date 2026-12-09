@@ -3,7 +3,7 @@
 # WA Gateway "Monitor de Integrações" — instalar como serviço systemd (Linux)
 # ─────────────────────────────────────────────────────────────────────────────
 # Registra o gateway com Restart=always. Espelha o install-service.sh do coletor.
-# Rode na VM srvappapi, na pasta do gateway, com sudo:
+# Rode na VM vm-apps, na pasta do gateway, com sudo:
 #   sudo bash scripts/install-service.sh
 #
 # Variável opcional: SERVICE_USER=opendesk
@@ -42,7 +42,7 @@ if [ ! -f "$APP_DIR/.env" ]; then
   echo "[AVISO] $APP_DIR/.env não existe. Crie a partir de .env.example antes de iniciar."
 fi
 if [ ! -d "$APP_DIR/node_modules" ]; then
-  echo "[AVISO] node_modules ausente — rode 'npm install' (precisa de whatsapp-web.js + Chromium)."
+  echo "[AVISO] node_modules ausente — rode 'npm install' (precisa de wppconnect + Chromium)."
 fi
 
 UNIT_PATH="/etc/systemd/system/${SERVICE_NAME}.service"

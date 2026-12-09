@@ -1,14 +1,22 @@
-import { useEffect, useMemo, useState } from "react";
-import { Bell, PackageX, Search, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bell, PackageX, X } from "lucide-react";
 import { toast } from "sonner";
 
+import { contar } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogCorpo,
+  DialogDescription,
+  DialogHeader,
+  DialogRodape,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Checkbox } from "@/components/ui/checkbox";
+import SelectableCheckList from "@/components/SelectableCheckList";
 
 interface Props {
   open: boolean;
@@ -43,12 +51,8 @@ export default function AlertaTelaModal({ open, onClose }: Props) {
     }
   }, [configQuery.data]);
 
-  const usuariosFiltrados = useMemo(() => {
-    const lista = usersQuery.data ?? [];
-    if (!busca.trim()) return lista;
-    const q = busca.toLowerCase();
-    return lista.filter((u) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
-  }, [usersQuery.data, busca]);
+  const users = usersQuery.data ?? [];
+  type Usuario = (typeof users)[number];
 
   function toggleDestinatario(id: number) {
     setDestinatarioIds((prev) => {
@@ -66,8 +70,12 @@ export default function AlertaTelaModal({ open, onClose }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent showCloseButton={false} className="flex max-h-[90vh] w-[95vw] max-w-lg flex-col gap-0 overflow-hidden p-0">
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-card px-4 py-3 sm:px-6">
+      <DialogContent
+        showCloseButton={false}
+        padded={false}
+        className="flex flex-col gap-0 overflow-hidden"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b bg-card px-4 py-3 sm:px-6">
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
             <PackageX className="h-4 w-4 text-red-500" />
             Alerta em tela — pedidos travados
@@ -82,13 +90,12 @@ export default function AlertaTelaModal({ open, onClose }: Props) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6">
+        <DialogCorpo className="space-y-5">
           <div className="flex items-center justify-between">
             <div>
               <Label className="text-sm font-medium">Alerta em tela ativo</Label>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Dispara para TODAS as integrações de pedidos que travarem (só pedidos — listas ficam de fora).
-                O WhatsApp por integração segue independente.
+                Dispara para TODAS as integrações de pedidos que travarem.
               </p>
             </div>
             <Switch checked={ativo} onCheckedChange={setAtivo} />
@@ -96,41 +103,33 @@ export default function AlertaTelaModal({ open, onClose }: Props) {
 
           <div>
             <Label className="mb-1.5 block text-sm font-medium">
-              Quem vê o alerta ({destinatarioIds.size} selecionado{destinatarioIds.size !== 1 ? "s" : ""})
+              Quem vê o alerta ({contar(destinatarioIds.size, "selecionado", "selecionados")})
             </Label>
-            <div className="rounded-lg border">
-              <div className="relative border-b px-3 py-2">
-                <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={busca}
-                  onChange={(e) => setBusca(e.target.value)}
-                  placeholder="Buscar por nome ou e-mail…"
-                  className="h-8 border-0 pl-6 text-xs shadow-none focus-visible:ring-0"
-                />
-              </div>
-              <div className="max-h-56 overflow-y-auto">
-                {usersQuery.isLoading && <p className="px-3 py-3 text-xs text-muted-foreground">Carregando…</p>}
-                {usuariosFiltrados.length === 0 && !usersQuery.isLoading && (
-                  <p className="px-3 py-3 text-xs text-muted-foreground">Nenhum usuário encontrado.</p>
-                )}
-                {usuariosFiltrados.map((u) => (
-                  <label
-                    key={u.id}
-                    className="flex cursor-pointer items-center gap-2.5 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                  >
-                    <Checkbox checked={destinatarioIds.has(u.id)} onCheckedChange={() => toggleDestinatario(u.id)} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-foreground">{u.name}</p>
-                      <p className="truncate text-[11px] text-muted-foreground">{u.email}</p>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
+            <SelectableCheckList<Usuario>
+              items={users}
+              getKey={(u) => u.id}
+              isSelected={(u) => destinatarioIds.has(u.id)}
+              onToggle={(u) => toggleDestinatario(u.id)}
+              loading={usersQuery.isLoading}
+              maxListHeight="max-h-56"
+              emptyLabel="Nenhum usuário encontrado."
+              search={{
+                query: busca,
+                onChange: setBusca,
+                matches: (u, q) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q),
+                placeholder: "Buscar por nome ou e-mail…",
+              }}
+              renderItem={(u) => (
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-foreground">{u.name}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">{u.email}</p>
+                </div>
+              )}
+            />
           </div>
-        </div>
+        </DialogCorpo>
 
-        <div className="sticky bottom-0 flex items-center justify-between gap-2 border-t bg-card px-4 py-3 sm:px-6">
+        <DialogRodape className="flex items-center justify-between gap-2 bg-card">
           <Button
             type="button"
             variant="outline"
@@ -156,7 +155,7 @@ export default function AlertaTelaModal({ open, onClose }: Props) {
               {saveMutation.isPending ? "Salvando…" : "Salvar"}
             </Button>
           </div>
-        </div>
+        </DialogRodape>
       </DialogContent>
     </Dialog>
   );

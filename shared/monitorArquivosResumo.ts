@@ -41,13 +41,15 @@ export type ResumoImagemPayload = {
 /** Ordem "pior primeiro" para ordenar os itens e ler o cenário de relance. */
 const ORDEM_COR: Record<StatusCor, number> = {
   vermelho: 0,
-  amarelo: 1,
-  azul: 2,
-  verde: 3,
-  inativo: 4,
+  // Depois do vermelho, a ordem é a do tempo sem pedido (mais antiga primeiro).
+  dormente: 1,
+  amarelo: 2,
+  azul: 3,
+  verde: 4,
+  inativo: 5,
 };
 
-const ZERO_KPIS = (): ResumoKpis => ({ vermelho: 0, amarelo: 0, azul: 0, verde: 0, inativo: 0 });
+const ZERO_KPIS = (): ResumoKpis => ({ vermelho: 0, amarelo: 0, azul: 0, verde: 0, dormente: 0, inativo: 0 });
 
 function contarPorCor(itens: ResumoItem[]): ResumoKpis {
   const k = ZERO_KPIS();

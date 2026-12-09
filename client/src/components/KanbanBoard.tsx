@@ -12,6 +12,7 @@ import {
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { contar } from "@/lib/plural";
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Calendar, User, Link2, GripVertical, Zap, AlertTriangle } from 'lucide-react';
@@ -133,9 +134,9 @@ function ProjectCard({
     const diffTime = deadline.getTime() - now.getTime();
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
     if (diffDays < 0) {
-      return { urgent: true, daysText: `${Math.abs(diffDays)} dia${Math.abs(diffDays) !== 1 ? 's' : ''} atrasado` };
+      return { urgent: true, daysText: `${contar(Math.abs(diffDays), "dia", "dias")} atrasado` };
     } else if (diffDays <= 4) {
-      return { urgent: true, daysText: diffDays === 0 ? 'Vence hoje!' : `Vence em ${diffDays} dia${diffDays !== 1 ? 's' : ''}` };
+      return { urgent: true, daysText: diffDays === 0 ? 'Vence hoje!' : `Vence em ${contar(diffDays, "dia", "dias")}` };
     }
     return null;
   };

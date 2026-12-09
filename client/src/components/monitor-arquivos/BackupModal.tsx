@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, CheckCircle2, Plus, Save, Trash2 } from "lucide-react";
 
+import { contar } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import {
   Dialog,
@@ -205,7 +206,7 @@ export default function BackupModal({ open, onOpenChange }: BackupModalProps) {
                         <Input
                           value={e.caminho}
                           onChange={(ev) => setExtras((a) => a.map((x, j) => (j === i ? { ...x, caminho: ev.target.value } : x)))}
-                          placeholder="/mnt/erp/stoandre/lista"
+                          placeholder="/mnt/erp/redeA/lista"
                           className="h-8 font-mono text-xs"
                         />
                       </div>
@@ -260,8 +261,10 @@ export default function BackupModal({ open, onOpenChange }: BackupModalProps) {
                   </p>
                   {cfg.ultimoResumo && (
                     <p className="text-xs text-muted-foreground">
-                      {cfg.ultimoResumo.pastas} pasta(s) · {cfg.ultimoResumo.arquivos} arquivo(s) ·{" "}
-                      {cfg.ultimoResumo.zips} zip(s) · {cfg.ultimoResumo.podados} podado(s)
+                      {contar(cfg.ultimoResumo.pastas, "pasta", "pastas")} ·{" "}
+                      {contar(cfg.ultimoResumo.arquivos, "arquivo", "arquivos")} ·{" "}
+                      {contar(cfg.ultimoResumo.zips, "zip", "zips")} ·{" "}
+                      {contar(cfg.ultimoResumo.podados, "podado", "podados")}
                     </p>
                   )}
                   {cfg.ultimoErros && cfg.ultimoErros.length > 0 && (

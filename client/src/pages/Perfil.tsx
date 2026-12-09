@@ -5,11 +5,14 @@ import { Camera, Check, Lock, Phone, Trash2, User, UserCircle } from "lucide-rea
 
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
+import { arquivoParaDataUri } from "@/lib/imagem";
 import PanelHeader from "@/components/PanelHeader";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 
 type Tab = "dados" | "seguranca" | "contato";
 
@@ -23,27 +26,13 @@ function iniciais(nome?: string | null): string {
 
 /** Lê um arquivo de imagem e devolve um data URI quadrado pequeno (cover-crop), leve o bastante p/ o banco. */
 async function fileToAvatarDataUrl(file: File, size = 160): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = document.createElement("img");
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error("Imagem inválida"));
-      img.src = url;
-    });
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas indisponível");
-    const scale = Math.max(size / img.width, size / img.height);
-    const w = img.width * scale;
-    const h = img.height * scale;
-    ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-    return canvas.toDataURL("image/jpeg", 0.82);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  return arquivoParaDataUri(file, {
+    largura: size,
+    altura: size,
+    ajuste: "cobrir",
+    formato: "image/jpeg",
+    qualidade: 0.82,
+  });
 }
 
 const CARD = "rounded-xl border border-border bg-card p-4 sm:p-5";
@@ -127,7 +116,7 @@ export default function Perfil() {
 
   return (
     <div className="min-h-screen w-full bg-[var(--background)]">
-      <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-4")}>
         <PanelHeader
           onBack={() => setLocation("/dashboard")}
           backLabel="Portal"

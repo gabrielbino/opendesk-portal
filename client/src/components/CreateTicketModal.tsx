@@ -1,9 +1,35 @@
 import { useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { useAuth } from '@/_core/hooks/useAuth';
-import { X, AlertCircle, Loader2, Paperclip, FileIcon } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { X, AlertCircle, Loader2, Lock, Paperclip, FileIcon } from 'lucide-react';
 import { toast } from 'sonner';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { CATEGORIAS_CHAMADO, PRIORIDADES_CHAMADO } from '@shared/suporteIndicadores';
+import { ACTIONS, hasPermission, MODULES } from '@shared/permissions';
+import { imagensDoEventoDeColagem } from '@/hooks/useImagensColadas';
+
+/** Radix nao aceita `value=""` num SelectItem — sentinela para "nenhum". */
+const NAO_ATRIBUIR = '__nenhum__';
+
+/** Erro de campo no padrao do projeto: icone + `text-destructive`, nunca vermelho cru. */
+function ErroCampo({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="flex items-center gap-1 text-xs text-destructive">
+      <AlertCircle size={12} /> {children}
+    </p>
+  );
+}
 
 interface CreateTicketModalProps {
   onClose: () => void;
@@ -12,22 +38,58 @@ interface CreateTicketModalProps {
 
 export default function CreateTicketModal({ onClose, onSuccess }: CreateTicketModalProps) {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  /*
+    Atribuir na abertura é gesto de TRIAGEM, não de quem pede — por isso a permissão é a de
+    **editar** chamado, não a de criar. Antes o campo era `role === 'admin'`, e o time de suporte
+    que não é admin do portal abria o chamado e só depois tinha de entrar nele para atribuir.
+    Admin continua passando: `hasPermission` devolve tudo para ele.
+  */
+  const podeAtribuir = hasPermission(user, MODULES.SUPORTE, ACTIONS.UPDATE);
   const [errors, setErrors] = useState<Record<string, string>>({}); 
   const [formData, setFormData] = useState({
     title: '',
     description: '',
     category: 'Técnico' as const,
     priority: 'Média' as const,
-    departmentId: undefined as number | undefined,
     assignedToId: undefined as number | undefined,
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [uploadProgress, setUploadProgress] = useState(false);
 
+  /**
+   * Extensões aceitas no anexo do chamado.
+   *
+   * GIF e WebP entraram junto com a colagem de imagem (set/2026): são dois dos quatro formatos que
+   * `shared/suporteAnexos.ts` declara como imagem do portal, e sem eles um print colado de um
+   * navegador que entrega WebP seria aceito pela colagem e recusado aqui.
+   */
+  const EXTENSOES_ACEITAS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'pdf', 'xls', 'xlsx'];
+
+  /** Ponto ÚNICO de entrada de arquivo: seletor e colagem passam pela mesma validação. */
+  const adicionarArquivos = (arquivos: File[]) => {
+    const validos = arquivos.filter((f) =>
+      EXTENSOES_ACEITAS.includes(f.name.split('.').pop()?.toLowerCase() ?? ''),
+    );
+    if (validos.length !== arquivos.length) {
+      toast.error('Alguns arquivos foram ignorados. Apenas PNG, JPEG, GIF, WebP, PDF, XLS e XLSX são permitidos.');
+    }
+    if (validos.length > 0) setSelectedFiles((prev) => [...prev, ...validos]);
+  };
+
+  /*
+    Setor = o do CADASTRO de quem abre (nov/2026), só leitura. Era um seletor obrigatório, e na
+    operação ele era lido como "para onde vai o chamado" — quase tudo saía marcado "TI", e o "Por
+    setor" dos indicadores contava o destino em vez de quem pede. O servidor nem recebe mais o
+    campo: grava o setor do cadastro (`tickets.create`).
+  */
   const { data: departments = [] } = trpc.departments.list.useQuery();
-  const { data: users = [] } = trpc.userManagement.listAll.useQuery();
-  const approvedUsers = users.filter(u => u.approvalStatus === 'approved');
+  const meuSetor = user?.departmentId
+    ? (departments.find((d) => d.id === user.departmentId)?.name ?? null)
+    : null;
+  /* `users.list` = seletor padrão do portal: só usuários ATIVOS (aprovados e habilitados).
+     Antes vinha de `userManagement.listAll`, que é a lista da TELA DE USUÁRIOS — trazia desligado
+     junto e, por ser admin-only, ainda dava FORBIDDEN para quem não é admin abrir a modal. */
+  const { data: activeUsers = [] } = trpc.users.list.useQuery();
 
   const createTicketMutation = trpc.tickets.create.useMutation({
     onSuccess: () => {
@@ -46,9 +108,6 @@ export default function CreateTicketModal({ onClose, onSuccess }: CreateTicketMo
     }
     if (!formData.description.trim()) {
       newErrors.description = 'Descrição é obrigatória';
-    }
-    if (!formData.departmentId) {
-      newErrors.departmentId = 'Setor é obrigatório';
     }
 
     setErrors(newErrors);
@@ -71,7 +130,6 @@ export default function CreateTicketModal({ onClose, onSuccess }: CreateTicketMo
         description: formData.description,
         category: formData.category,
         priority: formData.priority,
-        departmentId: formData.departmentId,
         assignedToId: formData.assignedToId,
       });
 
@@ -105,13 +163,12 @@ export default function CreateTicketModal({ onClose, onSuccess }: CreateTicketMo
               throw new Error('Falha no upload');
             }
 
-            const { fileUrl, fileKey } = await response.json();
+            const { fileKey } = await response.json();
 
             // Save attachment metadata
             await uploadAttachmentMutation.mutateAsync({
               ticketId: ticket.id,
               fileName: file.name,
-              fileUrl,
               fileKey,
               mimeType: file.type,
               fileSize: file.size,
@@ -133,196 +190,204 @@ export default function CreateTicketModal({ onClose, onSuccess }: CreateTicketMo
 
   const isLoading = createTicketMutation.isPending;
 
+  /*
+    Base `ui/dialog` do projeto (set/2026): antes era um overlay `fixed inset-0` à mão, com
+    `max-h-[90vh]` (o `vh` ignora a barra do navegador no celular), sem Escape, sem trap de foco e
+    com um X próprio. O `DialogContent` já resolve tudo isso e traz o X — ver CLAUDE.md › Modais.
+  */
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2 }}
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50"
-        onClick={onClose}
-      >
-        <motion.div
-        initial={{ scale: 0.95, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.95, opacity: 0 }}
-        onClick={(e) => e.stopPropagation()}
-        className="backdrop-blur-xl bg-muted/50 border border-border rounded-xl md:rounded-2xl p-4 md:p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto"
-      >
-        <div className="flex items-center justify-between mb-4 md:mb-6">
-          <h2 className="text-xl md:text-2xl font-bold text-foreground">Novo Chamado</h2>
-          <button
-            onClick={onClose}
-            className="p-1.5 md:p-2 hover:bg-muted/50 rounded-lg text-muted-foreground hover:text-foreground transition"
-          >
-            <X size={20} className="md:w-6 md:h-6" />
-          </button>
-        </div>
+    <Dialog open onOpenChange={(aberto) => !aberto && onClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Novo Chamado</DialogTitle>
+        </DialogHeader>
 
+        {/*
+          Obrigatoriedade é marcada SÓ pelo `*` no rótulo; o que não tem asterisco é opcional.
+          O "(opcional)" escrito dizia a mesma coisa ocupando uma linha de texto em cada campo —
+          e, pior, obrigava a ler para descobrir o que era obrigatório, porque a ausência do aviso
+          não significava nada. Categoria e Prioridade ficam SEM asterisco de propósito: já nascem
+          preenchidas, então não há nada que o usuário precise fazer nelas.
+        */}
         <form onSubmit={handleSubmit} className="space-y-3 md:space-y-4">
-          <div>
-            <label className="block text-xs md:text-sm font-medium text-muted-foreground mb-1.5 md:mb-2">
-              Título do Chamado *
-            </label>
-            <input
-              type="text"
+          <div className="space-y-2">
+            <Label htmlFor="titulo">Título do Chamado *</Label>
+            <Input
+              id="titulo"
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
               placeholder="Descreva brevemente"
-              className="w-full px-3 md:px-4 py-2 rounded-lg bg-muted/50 border border-border text-sm md:text-base text-foreground placeholder-blue-200 focus:outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/50 transition"
               disabled={isLoading}
+              aria-invalid={!!errors.title}
             />
-            {errors.title && (
-              <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                <AlertCircle size={12} /> {errors.title}
-              </p>
-            )}
+            {errors.title && <ErroCampo>{errors.title}</ErroCampo>}
           </div>
 
-          <div>
-            <label className="block text-xs md:text-sm font-medium text-muted-foreground mb-1.5 md:mb-2">
-              Descrição Detalhada *
-            </label>
-            <textarea
+          <div className="space-y-2">
+            <Label htmlFor="descricao">Descrição Detalhada *</Label>
+            <Textarea
+              id="descricao"
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              placeholder="Forneça detalhes"
+              placeholder="Forneça detalhes — Ctrl+V cola uma imagem como anexo"
               rows={4}
-              className="w-full px-3 md:px-4 py-2 rounded-lg bg-muted/50 border border-border text-sm md:text-base text-foreground placeholder-blue-200 focus:outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/50 transition resize-none"
               disabled={isLoading}
+              aria-invalid={!!errors.description}
+              className="resize-none"
+              /* Ctrl+V com print vira anexo do chamado. A descrição é texto puro (não é editor
+                 rico), então a imagem não entra NO texto: ela entra na lista de anexos, que é
+                 onde o chamado já guarda arquivo. */
+              onPaste={(e) => {
+                const coladas = imagensDoEventoDeColagem(e.clipboardData);
+                if (coladas.length === 0) return; // colagem de texto segue normal
+                e.preventDefault();
+                adicionarArquivos(coladas);
+              }}
             />
-            {errors.description && (
-              <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                <AlertCircle size={12} /> {errors.description}
-              </p>
-            )}
+            {errors.description && <ErroCampo>{errors.description}</ErroCampo>}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 md:gap-4">
-            <div>
-              <label className="block text-xs md:text-sm font-medium text-muted-foreground mb-1.5 md:mb-2">
-                Categoria
-              </label>
-              <select
+          {/*
+            `min-w-0` em cada celula + `w-full` nos gatilhos: o `SelectTrigger` do projeto nasce
+            `w-fit` com `whitespace-nowrap`, entao um rotulo longo crescia
+            alem da coluna e empurrava a modal na horizontal.
+          */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 md:gap-4">
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="categoria">Categoria</Label>
+              <Select
                 value={formData.category}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
-                className="w-full px-3 md:px-4 py-1.5 md:py-2 rounded-lg bg-card border border-border text-xs md:text-sm text-foreground focus:outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/50 transition"
+                onValueChange={(v) => setFormData({ ...formData, category: v as any })}
                 disabled={isLoading}
               >
-                <option value="Técnico">Técnico</option>
-                <option value="Acesso">Acesso</option>
-                <option value="Funcionalidade">Funcionalidade</option>
-                <option value="Dúvida">Dúvida</option>
-                <option value="Outro">Outro</option>
-              </select>
+                <SelectTrigger id="categoria" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CATEGORIAS_CHAMADO.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            <div>
-              <label className="block text-xs md:text-sm font-medium text-muted-foreground mb-1.5 md:mb-2">
-                Prioridade
-              </label>
-              <select
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="prioridade">Prioridade</Label>
+              <Select
                 value={formData.priority}
-                onChange={(e) => setFormData({ ...formData, priority: e.target.value as any })}
-                className="w-full px-3 md:px-4 py-1.5 md:py-2 rounded-lg bg-card border border-border text-xs md:text-sm text-foreground focus:outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/50 transition"
+                onValueChange={(v) => setFormData({ ...formData, priority: v as any })}
                 disabled={isLoading}
               >
-                <option value="Baixa">Baixa</option>
-                <option value="Média">Média</option>
-                <option value="Alta">Alta</option>
-                <option value="Crítica">Crítica</option>
-              </select>
+                <SelectTrigger id="prioridade" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PRIORIDADES_CHAMADO.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            <div>
-              <label className="block text-xs md:text-sm font-medium text-muted-foreground mb-1.5 md:mb-2">
-                Setor *
-              </label>
-              <select
-                value={formData.departmentId?.toString() || ""}
-                onChange={(e) => setFormData({ ...formData, departmentId: e.target.value ? parseInt(e.target.value) : undefined })}
-                className={`w-full px-3 md:px-4 py-1.5 md:py-2 rounded-lg bg-card border text-xs md:text-sm text-foreground focus:outline-none focus:ring-2 transition ${
-                  errors.departmentId
-                    ? 'border-red-400 focus:border-red-400 focus:ring-red-400/50'
-                    : 'border-border focus:border-cyan-400 focus:ring-cyan-400/50'
-                }`}
-                disabled={isLoading}
+            {/* Só leitura: sem asterisco (não há o que preencher) e com cadeado, que diz por que
+                não abre. Sem setor no cadastro o chamado ainda abre — o aviso diz quem resolve. */}
+            <div className="min-w-0 space-y-2">
+              <Label id="setor-rotulo">Setor</Label>
+              <div
+                aria-labelledby="setor-rotulo"
+                title="O setor do chamado é o do seu cadastro"
+                className="flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-muted/40 px-3 text-sm"
               >
-                <option value="">Selecione um setor</option>
-                {departments.map(dept => (
-                  <option key={dept.id} value={dept.id}>{dept.name}</option>
-                ))}
-              </select>
-              {errors.departmentId && (
-                <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                  <AlertCircle size={14} /> {errors.departmentId}
+                <Lock size={14} className="shrink-0 text-muted-foreground" />
+                {meuSetor ? (
+                  <span className="truncate text-foreground">{meuSetor}</span>
+                ) : (
+                  <span className="truncate text-muted-foreground">Sem setor no cadastro</span>
+                )}
+              </div>
+              {!user?.departmentId && (
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  Peça ao administrador para cadastrar o seu setor.
                 </p>
               )}
             </div>
-            {isAdmin && (
-              <div>
-                <label className="block text-xs md:text-sm font-medium text-muted-foreground mb-1.5 md:mb-2">
-                  Atribuir para (opcional)
-                </label>
-                <select
-                  value={formData.assignedToId?.toString() || ""}
-                  onChange={(e) => setFormData({ ...formData, assignedToId: e.target.value ? parseInt(e.target.value) : undefined })}
-                  className="w-full px-3 md:px-4 py-1.5 md:py-2 rounded-lg bg-card border border-border text-xs md:text-sm text-foreground focus:outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/50 transition"
+            {podeAtribuir && (
+              <div className="min-w-0 space-y-2">
+                <Label htmlFor="atribuir">Atribuir para</Label>
+                <Select
+                  value={formData.assignedToId?.toString() || NAO_ATRIBUIR}
+                  onValueChange={(v) =>
+                    setFormData({
+                      ...formData,
+                      assignedToId: v === NAO_ATRIBUIR ? undefined : parseInt(v),
+                    })
+                  }
                   disabled={isLoading}
                 >
-                  <option value="">Não atribuir</option>
-                  {approvedUsers.map(user => (
-                    <option key={user.id} value={user.id}>{user.name}</option>
-                  ))}
-                </select>
+                  <SelectTrigger id="atribuir" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NAO_ATRIBUIR}>Não atribuir</SelectItem>
+                    {activeUsers.map((user) => (
+                      <SelectItem key={user.id} value={String(user.id)}>
+                        {user.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
           </div>
 
           {/* File Upload Section */}
           <div className="mt-3 md:mt-4">
-            <label className="block text-xs md:text-sm font-medium text-muted-foreground mb-1.5 md:mb-2">
-              <Paperclip size={14} className="inline mr-1 md:w-4 md:h-4" />
-              Anexar arquivos (opcional)
-            </label>
+            <Label htmlFor="anexos" className="mb-2 flex items-center gap-1.5">
+              <Paperclip size={14} />
+              Anexar arquivos
+            </Label>
             <div className="space-y-2">
               <input
                 type="file"
                 multiple
-                accept=".png,.jpg,.jpeg,.pdf,.xls,.xlsx"
+                accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.xls,.xlsx"
                 onChange={(e) => {
-                  const files = Array.from(e.target.files || []);
-                  const validFiles = files.filter(f => {
-                    const ext = f.name.split('.').pop()?.toLowerCase();
-                    return ['png', 'jpg', 'jpeg', 'pdf', 'xls', 'xlsx'].includes(ext || '');
-                  });
-                  if (validFiles.length !== files.length) {
-                    toast.error('Alguns arquivos foram ignorados. Apenas PNG, JPEG, PDF, XLS e XLSX são permitidos.');
-                  }
-                  setSelectedFiles(prev => [...prev, ...validFiles]);
+                  adicionarArquivos(Array.from(e.target.files || []));
                   e.target.value = ''; // Reset input
                 }}
-                className="w-full px-4 py-2 rounded-lg bg-card border border-border text-foreground file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-cyan-500 file:text-white hover:file:bg-cyan-600 file:cursor-pointer"
+                id="anexos"
+                className="w-full min-w-0 max-w-full rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary-foreground hover:file:opacity-90 sm:text-sm sm:file:text-sm"
                 disabled={isLoading || uploadProgress}
               />
               {selectedFiles.length > 0 && (
                 <div className="space-y-1">
                   {selectedFiles.map((file, idx) => (
-                    <div key={idx} className="flex items-center justify-between px-3 py-2 bg-card/50 rounded-lg border border-border">
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <FileIcon size={16} />
-                        <span className="truncate max-w-xs">{file.name}</span>
-                        <span className="text-xs text-muted-foreground">({(file.size / 1024).toFixed(1)} KB)</span>
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                        <FileIcon size={16} className="shrink-0" />
+                        <span className="truncate">{file.name}</span>
+                        <span className="shrink-0 text-xs tabular-nums">
+                          ({(file.size / 1024).toFixed(1)} KB)
+                        </span>
                       </div>
-                      <button
+                      <Button
                         type="button"
-                        onClick={() => setSelectedFiles(prev => prev.filter((_, i) => i !== idx))}
-                        className="text-red-600 hover:text-red-700 transition"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))}
                         disabled={isLoading || uploadProgress}
+                        aria-label={`Remover ${file.name}`}
+                        className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
                       >
-                        <X size={16} />
-                      </button>
+                        <X size={15} />
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -330,33 +395,18 @@ export default function CreateTicketModal({ onClose, onSuccess }: CreateTicketMo
             </div>
           </div>
 
-          <div className="flex gap-3 pt-4">
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="flex-1 flex-1 py-2 px-4 rounded-lg bg-primary text-primary-foreground font-semibold hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 size={18} className="animate-spin" />
-                  Criando...
-                </>
-              ) : (
-                'Criar Chamado'
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isLoading}
-              className="flex-1 py-2 px-4 rounded-lg border border-blue-400 text-blue-700 font-semibold hover:bg-blue-400/10 transition disabled:opacity-50"
-            >
+          {/* Cancelar a esquerda, confirmar a direita — ordem padrao do projeto. */}
+          <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
+            <Button type="button" variant="outline" onClick={onClose} disabled={isLoading}>
               Cancelar
-            </button>
+            </Button>
+            <Button type="submit" disabled={isLoading} className="gap-2">
+              {isLoading && <Loader2 size={16} className="animate-spin" />}
+              {isLoading ? 'Criando…' : 'Criar Chamado'}
+            </Button>
           </div>
         </form>
-      </motion.div>
-      </motion.div>
-    </AnimatePresence>
+      </DialogContent>
+    </Dialog>
   );
 }

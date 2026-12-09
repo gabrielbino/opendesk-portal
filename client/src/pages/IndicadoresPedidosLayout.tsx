@@ -1,8 +1,12 @@
 import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { contar } from "@/lib/plural";
 import { ACTIONS, MODULES, hasPermission } from "@shared/permissions";
+import { CORTE_ALTO, taxaCorte } from "@shared/pedidosLayout";
 import AlertaCfvConfigModal from "@/components/AlertaCfvConfigModal";
+import AvisosRecebimentoModal from "@/components/indicadores/AvisosRecebimentoModal";
+import ResumoDiaModal from "@/components/indicadores/ResumoDiaModal";
 import {
   RefreshCw,
   ShoppingCart,
@@ -14,10 +18,14 @@ import {
   ChevronRight,
   X,
   Settings,
+  BellRing,
+  CalendarClock,
+  Monitor,
 } from "lucide-react";
 
 import { trpc } from "@/lib/trpc";
 import { cn, formatCurrency, formatNumber } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/components/pageContainer";
 import { Button } from "@/components/ui/button";
 import KpiCard from "@/components/templates/KpiCard";
 import KpiGrid from "@/components/KpiGrid";
@@ -28,7 +36,43 @@ import Donut from "@/components/Donut";
 import { variacaoPct, type PontoHistorico } from "@shared/indicadoresHistorico";
 
 type RegionView = "SC" | "RS" | "UNIFICADO";
-type Ordenacao = "valor" | "eficiencia";
+type Ordenacao = "valor" | "eficiencia" | "horario";
+
+/** As opções do seletor de ordenação do ranking, na ordem em que aparecem. */
+const ORDENACOES: Array<{ valor: Ordenacao; rotulo: string }> = [
+  { valor: "valor", rotulo: "Por valor" },
+  { valor: "eficiencia", rotulo: "Por eficiência" },
+  { valor: "horario", rotulo: "Por horário" },
+];
+
+/** Instante do último pedido do layout, em ms; sem pedido (ou data inválida) = null. */
+const instanteDoPedido = (dtHora: string | null): number | null => {
+  if (!dtHora) return null;
+  const t = new Date(dtHora).getTime();
+  return Number.isNaN(t) ? null : t;
+};
+
+/**
+ * Ordem do ranking. "Por horário" = o layout com o pedido MAIS RECENTE primeiro; layout sem horário
+ * vai para o fim, e o empate (mesmo minuto) desfaz pelo valor, como na ordem padrão.
+ */
+function compararLinhas(
+  ordenacao: Ordenacao,
+  a: { valorPedido: number; corteValor: number; dtHora: string | null },
+  b: { valorPedido: number; corteValor: number; dtHora: string | null },
+): number {
+  if (ordenacao === "eficiencia") return a.corteValor - b.corteValor;
+  if (ordenacao === "horario") {
+    const ta = instanteDoPedido(a.dtHora);
+    const tb = instanteDoPedido(b.dtHora);
+    if (ta !== tb) {
+      if (ta == null) return 1;
+      if (tb == null) return -1;
+      return tb - ta;
+    }
+  }
+  return b.valorPedido - a.valorPedido;
+}
 
 const REAL = (v: number) => `R$ ${formatCurrency(v)}`;
 const pctBr = (v: number) => `${v.toFixed(1).replace(".", ",")}%`;
@@ -40,14 +84,46 @@ const COR_CORTADO = "#e11d48"; // rose-400
 /** Brilho 3D das barras (glossy): highlight no topo + sombra embaixo, aplicado sobre a cor base. */
 const GLOSS = "linear-gradient(180deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0.08) 45%, rgba(0,0,0,0.18) 100%)";
 
-/** Limiar (%) a partir do qual o índice de corte é considerado "alto" (card Atenção). */
-const CORTE_ALTO = 20;
 
-/** Taxa de corte = cortados ÷ (aceitos + cortados), em %. Serve p/ qtd OU valor. */
-const taxaCorte = (aceito: number, cortado: number): number => {
-  const total = aceito + cortado;
-  return total > 0 ? (cortado / total) * 100 : 0;
-};
+/**
+ * Parte de um total, em % (0–100). Para QUANTIDADE de pedidos use esta, sobre o total do dia (1018):
+ * a `taxaCorte` soma aceitos + cortados, e o pedido com corte parcial está nos dois lados.
+ */
+const pctDoTotal = (parte: number, total: number): number =>
+  total > 0 ? Math.min(100, (parte / total) * 100) : 0;
+
+/**
+ * Linha de detalhe do card do layout — mesmo formato dos KPIs vizinhos (cinza · rosa numa linha):
+ * pedidos do dia · valor aceito · corte por valor.
+ */
+function ResumoDoLayout({ layout }: { layout: { qtdTotal: number; valorPedido: number; corteValor: number } }) {
+  return (
+    <span className="tabular-nums">
+      <span className="text-muted-foreground">
+        {formatNumber(layout.qtdTotal)} pedidos · {REAL(layout.valorPedido)}
+      </span>
+      <span className="text-rose-400"> · {pctBr(layout.corteValor)} corte</span>
+    </span>
+  );
+}
+
+/**
+ * Rodapé do card do layout, no lugar da tendência dos vizinhos (não há histórico por layout):
+ * quanto do valor aceito do dia veio deste layout, com uma barra no lugar da sparkline.
+ */
+function ParticipacaoNoValor({ valor, total }: { valor: number; total: number }) {
+  const pct = pctDoTotal(valor, total);
+  return (
+    <>
+      <span className="text-xs tabular-nums text-muted-foreground">
+        <span className="font-semibold text-amber-600">{pctBr(pct)}</span> do valor do dia
+      </span>
+      <span className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-muted" aria-hidden>
+        <span className="block h-full rounded-full bg-amber-500" style={{ width: `${pct}%` }} />
+      </span>
+    </>
+  );
+}
 
 /** Cor do anel de corte por faixa: verde (bom) → âmbar (atenção) → vermelho (crítico). */
 const corCorte = (pct: number): string => (pct < 10 ? "#059669" : pct < CORTE_ALTO ? "#d97706" : "#e11d48");
@@ -76,6 +152,8 @@ export default function IndicadoresPedidosLayout() {
   const [focoCritico, setFocoCritico] = useState(false);
   const [mostrarTodos, setMostrarTodos] = useState(false);
   const [configAlertaOpen, setConfigAlertaOpen] = useState(false);
+  const [avisosOpen, setAvisosOpen] = useState(false);
+  const [resumoOpen, setResumoOpen] = useState(false);
 
   const { user } = useAuth();
   const podeConfigurarAlerta =
@@ -111,12 +189,10 @@ export default function IndicadoresPedidosLayout() {
     // Cada linha carrega a taxa de corte por QUANTIDADE e por VALOR (ênfase no valor).
     const comCorte = linhas.map((l) => ({
       ...l,
-      corte: taxaCorte(l.qtdPedidos, l.qtdCortados), // qtd (secundário)
+      corte: pctDoTotal(l.qtdCortados, l.qtdTotal), // qtd (secundário) — sobre o total do dia do layout
       corteValor: taxaCorte(l.valorPedido, l.valorCortados), // valor (ênfase)
     }));
-    const ordenadas = [...comCorte].sort((a, b) =>
-      ordenacao === "valor" ? b.valorPedido - a.valorPedido : a.corteValor - b.corteValor,
-    );
+    const ordenadas = [...comCorte].sort((a, b) => compararLinhas(ordenacao, a, b));
     const lider = [...comCorte].sort((a, b) => b.valorPedido - a.valorPedido)[0] ?? null;
     const criticos = comCorte.filter((l) => l.corteValor >= CORTE_ALTO).sort((a, b) => b.corteValor - a.corteValor);
 
@@ -190,12 +266,14 @@ export default function IndicadoresPedidosLayout() {
   const distValCortado = dados.totalCortValor;
   const distValTotal = distValAceito + distValCortado;
   const pctValAceito = distValTotal > 0 ? (distValAceito / distValTotal) * 100 : 0;
-  const qtdGeralPedidos = dados.totalPedidos + dados.totalCortQtd;
+  /* Total REAL de pedidos do dia (1018). Era aceitos + cortados, que conta duas vezes o pedido com
+     corte parcial (está nas duas consultas) — dava 1.032 num dia de 761 pedidos. */
+  const qtdGeralPedidos = dados.totalDia;
 
   return (
     <>
     <div className="min-h-screen bg-slate-50 dark:bg-background">
-      <div className="mx-auto max-w-7xl 2xl:max-w-[1600px] min-[1920px]:max-w-[1800px] min-[2560px]:max-w-[2200px] space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+      <div className={cn(PAGE_CONTAINER, "space-y-4")}>
         {/* Header */}
         <PanelHeader
           onBack={() => setLocation("/indicadores")}
@@ -229,6 +307,46 @@ export default function IndicadoresPedidosLayout() {
                 <RefreshCw className={cn("mr-1 h-4 w-4", query.isFetching && "animate-spin")} />
                 <span className="hidden text-xs sm:inline">{query.isFetching ? "Atualizando..." : "Atualizar"}</span>
               </Button>
+              {/* Modo TV: ranking em tela cheia para o telão, abrindo na região que está na tela. */}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="rounded-lg text-muted-foreground hover:text-foreground"
+                onClick={() => setLocation(`/indicadores/pedidos-layout/painel?regiao=${activeRegion}`)}
+                title="Abrir o ranking em tela cheia para o telão"
+              >
+                <Monitor className="mr-1 h-4 w-4" />
+                <span className="hidden text-xs sm:inline">Modo TV</span>
+              </Button>
+              {/* Atalho para os avisos de recebimento — o mesmo desenho do "Avisos" do Monitoramento. */}
+              {podeConfigurarAlerta && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="rounded-lg text-muted-foreground hover:text-foreground"
+                  onClick={() => setAvisosOpen(true)}
+                  title="Configurar avisos por WhatsApp de recebimento de pedidos"
+                >
+                  <BellRing className="mr-1 h-4 w-4" />
+                  <span className="hidden text-xs sm:inline">Avisos</span>
+                </Button>
+              )}
+              {/* Resumo do dia: uma imagem com TODOS os layouts do dia, independente dos avisos. */}
+              {podeConfigurarAlerta && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="rounded-lg text-muted-foreground hover:text-foreground"
+                  onClick={() => setResumoOpen(true)}
+                  title="Configurar o resumo do dia por WhatsApp, com todos os layouts"
+                >
+                  <CalendarClock className="mr-1 h-4 w-4" />
+                  <span className="hidden text-xs sm:inline">Resumo</span>
+                </Button>
+              )}
               {podeConfigurarAlerta && (
                 <Button
                   type="button"
@@ -275,8 +393,11 @@ export default function IndicadoresPedidosLayout() {
                 iconColor="text-indigo-600"
                 loading={loading}
                 sublabel={
+                  /* % sobre o TOTAL do dia (1018). A conta antiga, cortados ÷ (aceitos + cortados),
+                     contava duas vezes o pedido com corte PARCIAL — ele está nos aceitos (16) e nos
+                     cortados (1016): medido em 15/10/2026, 441 + 591 = 1.032 contra 761 do dia. */
                   <span className="tabular-nums text-rose-400">
-                    {formatNumber(baseCortados.qtd)} cortados · {pctBr(taxaCorte(baseAceitos.qtd, baseCortados.qtd))}
+                    {formatNumber(baseCortados.qtd)} com corte · {pctBr(pctDoTotal(baseCortados.qtd, baseTotalQtd))} dos pedidos
                   </span>
                 }
                 delta={semSelecao ? tPedidos.delta : undefined}
@@ -303,10 +424,15 @@ export default function IndicadoresPedidosLayout() {
                 value={loading ? "—" : REAL(ticket(baseAceitos))}
                 icon={<Receipt />}
                 iconColor="text-sky-600"
-                tooltip="Valor total dividido pela quantidade de pedidos aceitos. Em rosa, o ticket médio dos cortados."
+                tooltip="Valor aceito dividido pela quantidade de pedidos ACEITOS (o divisor aparece logo abaixo). Não usa o Total de Pedidos do dia, que inclui os demais status. Em rosa, o ticket médio dos cortados."
                 loading={loading}
                 sublabel={
-                  <span className="tabular-nums text-rose-400">{REAL(ticket(baseCortados))} ticket cortados</span>
+                  /* O divisor fica visível: sem ele, quem conferia dividia o valor pelo Total de
+                     Pedidos do card ao lado e chegava a outro número (out/2026). */
+                  <span className="tabular-nums">
+                    <span className="text-muted-foreground">{formatNumber(baseAceitos.qtd)} pedidos aceitos</span>
+                    <span className="text-rose-400"> · {REAL(ticket(baseCortados))} ticket cortados</span>
+                  </span>
                 }
                 delta={semSelecao ? tTicket.delta : undefined}
                 sparkline={semSelecao ? tTicket.spark : undefined}
@@ -320,10 +446,9 @@ export default function IndicadoresPedidosLayout() {
                   icon={<Crown />}
                   iconColor="text-indigo-600"
                   loading={loading}
-                  valueClassName="truncate text-xl"
-                  sublabel={
-                    <span className="tabular-nums text-rose-400">{pctBr(selecionada.corteValor)} corte (valor)</span>
-                  }
+                  valueClassName="truncate"
+                  sublabel={<ResumoDoLayout layout={selecionada} />}
+                  rodape={<ParticipacaoNoValor valor={selecionada.valorPedido} total={dados.totalValor} />}
                 />
               ) : (
                 <KpiCard
@@ -333,25 +458,24 @@ export default function IndicadoresPedidosLayout() {
                   icon={<Crown />}
                   iconColor="text-amber-500"
                   loading={loading}
-                  valueClassName="truncate text-xl"
-                  sublabel={
+                  valueClassName="truncate"
+                  sublabel={dados.lider ? <ResumoDoLayout layout={dados.lider} /> : undefined}
+                  rodape={
                     dados.lider ? (
-                      <>
-                        <span className="block tabular-nums text-slate-600 dark:text-slate-300">
-                          {formatNumber(dados.lider.qtdTotal)} pedidos · {REAL(dados.lider.valorPedido)}
-                        </span>
-                        <span className="block tabular-nums text-rose-400">{pctBr(dados.lider.corteValor)} corte (valor)</span>
-                      </>
+                      <ParticipacaoNoValor valor={dados.lider.valorPedido} total={dados.totalValor} />
                     ) : undefined
                   }
                 />
               )}
             </KpiGrid>
 
-            {/* Corpo: ranking + sidebar */}
-            <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+            {/* Corpo: ranking + sidebar.
+                Mesma grade dos KPIs (4 colunas, `gap-3`): o ranking ocupa as 3 primeiras e a
+                sidebar cai exatamente sob o 4º KPI. O `gap` precisa ser igual ao do `KpiGrid`,
+                senão as divisas das colunas não coincidem. */}
+            <div className="grid gap-3 lg:grid-cols-4">
               {/* Ranking */}
-              <div className="rounded-xl border border-border bg-card p-4 sm:p-5">
+              <div className="rounded-xl border border-border bg-card p-4 sm:p-5 lg:col-span-3">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-foreground">Ranking por layout</h2>
@@ -378,19 +502,19 @@ export default function IndicadoresPedidosLayout() {
                   </div>
                   {/* Ordenação */}
                   <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
-                    {(["valor", "eficiencia"] as Ordenacao[]).map((o) => (
+                    {ORDENACOES.map((o) => (
                       <button
-                        key={o}
+                        key={o.valor}
                         type="button"
-                        onClick={() => setOrdenacao(o)}
+                        onClick={() => setOrdenacao(o.valor)}
                         className={cn(
                           "rounded-md px-3 py-1 text-xs font-medium transition",
-                          ordenacao === o
+                          ordenacao === o.valor
                             ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-700 dark:text-indigo-300"
                             : "text-slate-500 hover:text-slate-700 dark:text-slate-400",
                         )}
                       >
-                        {o === "valor" ? "Por valor" : "Por eficiência"}
+                        {o.rotulo}
                       </button>
                     ))}
                   </div>
@@ -567,8 +691,8 @@ export default function IndicadoresPedidosLayout() {
                 )}
               </div>
 
-              {/* Sidebar */}
-              <div className="space-y-4">
+              {/* Sidebar — 4ª coluna da grade; espaçamento interno igual ao gutter horizontal. */}
+              <div className="space-y-3">
                 {/* Atenção */}
                 <div className="rounded-xl border border-border bg-card p-4">
                   <div className="mb-2 flex items-center gap-2">
@@ -582,7 +706,8 @@ export default function IndicadoresPedidosLayout() {
                   ) : (
                     <>
                       <p className="mb-2 text-xs text-muted-foreground">
-                        {dados.criticos.length} layout(s) com corte (valor) acima de {CORTE_ALTO}%
+                        {contar(dados.criticos.length, "layout", "layouts")} com corte (valor) acima de{" "}
+                        {CORTE_ALTO}%
                       </p>
                       <ul className="space-y-1.5">
                         {dados.criticos.slice(0, 5).map((l) => (
@@ -694,6 +819,10 @@ export default function IndicadoresPedidosLayout() {
     {podeConfigurarAlerta && (
       <AlertaCfvConfigModal open={configAlertaOpen} onClose={() => setConfigAlertaOpen(false)} />
     )}
+    {podeConfigurarAlerta && (
+      <AvisosRecebimentoModal open={avisosOpen} onOpenChange={setAvisosOpen} />
+    )}
+    {podeConfigurarAlerta && <ResumoDiaModal open={resumoOpen} onOpenChange={setResumoOpen} />}
     </>
   );
 }

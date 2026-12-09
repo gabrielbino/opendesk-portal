@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- ============================================================================
 -- OpenDesk — demo-erp: banco "ERP de cliente" sintético.
 -- Alimenta as queries nomeadas (ver services/demo-erp/queries.json) que os
@@ -54,8 +55,8 @@ SELECT
     ELT(1 + MOD(n,4),'500MG','750MG','20CPR','1G')
   ) AS nome,
   IF(MOD(n,6)=0,'Outros','Medicamentos') AS categoria,
-  ELT(1 + MOD(n,6),'EMS S.A.','MEDLEY FARMA LTDA','EUROFARMA LABS','NEO QUIMICA','LABORATORIO ACHE','SANOFI MEDLEY') AS fornecedor,
-  ELT(1 + MOD(n,6),'EMS','MEDLEY','EUROFARMA','NEOQUIMICA','ACHE','SANOFI') AS fabricante,
+  ELT(1 + MOD(n,6),'LABORATORIO GENERIX FARMACEUTICA LTDA','MEDIVALE INDUSTRIA FARMACEUTICA S.A.','EUROSUL LABORATORIOS LTDA','NEOVITA QUIMICA FARMACEUTICA LTDA','ACQUAPHARMA LABORATORIOS S.A.','SANTAFARMA MEDICAMENTOS LTDA') AS fornecedor,
+  ELT(1 + MOD(n,6),'GENERIX','MEDIVALE','EUROSUL','NEOVITA','ACQUAPHARMA','SANTAFARMA') AS fabricante,
   -- Estoque em UNIDADES: bucket 0 (zerado), alto (superestocado) ou normal.
   CASE WHEN MOD(n,7)=0 THEN 0
        WHEN MOD(n,7) IN (1,2) THEN 800 + (n*7)
@@ -119,19 +120,19 @@ CREATE TABLE erp_pedidos_layout (
 ) ENGINE=InnoDB;
 
 INSERT INTO erp_pedidos_layout (estado, layout, status, qt_ped, vl_pedido, dt_hora) VALUES
- ('SC','REDE CLAMED','aceito', 42, 128500.00, CONCAT(CURDATE(),' 09:12:00')),
+ ('SC','REDE ALFA','aceito', 42, 128500.00, CONCAT(CURDATE(),' 09:12:00')),
  ('SC','FARMA PONTE','aceito', 18,  54230.00, CONCAT(CURDATE(),' 10:41:00')),
  ('SC','DROGA SUL','aceito',   27,  81900.00, CONCAT(CURDATE(),' 08:55:00')),
- ('SC','PANVEL SC','aceito',   9,   22100.00, CONCAT(CURDATE(),' 11:20:00')),
- ('SC','SÃO JOÃO SC','aceito', 33,  99750.00, CONCAT(CURDATE(),' 07:48:00')),
- ('SC','REDE CLAMED','cortado', 4,  9800.00,  CONCAT(CURDATE(),' 09:30:00')),
+ ('SC','BETA SC','aceito',   9,   22100.00, CONCAT(CURDATE(),' 11:20:00')),
+ ('SC','ETA SC','aceito', 33,  99750.00, CONCAT(CURDATE(),' 07:48:00')),
+ ('SC','REDE ALFA','cortado', 4,  9800.00,  CONCAT(CURDATE(),' 09:30:00')),
  ('SC','DROGA SUL','cortado',   2,  5400.00,  CONCAT(CURDATE(),' 09:05:00')),
- ('RS','PANVEL RS','aceito',   51, 176300.00, CONCAT(CURDATE(),' 09:02:00')),
- ('RS','SÃO JOÃO RS','aceito', 44, 151200.00, CONCAT(CURDATE(),' 08:30:00')),
- ('RS','AGAFARMA','aceito',    12,  36700.00, CONCAT(CURDATE(),' 10:15:00')),
+ ('RS','BETA RS','aceito',   51, 176300.00, CONCAT(CURDATE(),' 09:02:00')),
+ ('RS','ETA RS','aceito', 44, 151200.00, CONCAT(CURDATE(),' 08:30:00')),
+ ('RS','TETA','aceito',    12,  36700.00, CONCAT(CURDATE(),' 10:15:00')),
  ('RS','ASSOCIADOS RS','aceito',7,  15400.00, CONCAT(CURDATE(),' 11:50:00')),
- ('RS','PANVEL RS','cortado',   6, 18900.00,  CONCAT(CURDATE(),' 09:22:00')),
- ('RS','AGAFARMA','cortado',    1,  2100.00,  CONCAT(CURDATE(),' 10:20:00'));
+ ('RS','BETA RS','cortado',   6, 18900.00,  CONCAT(CURDATE(),' 09:22:00')),
+ ('RS','TETA','cortado',    1,  2100.00,  CONCAT(CURDATE(),' 10:20:00'));
 
 -- ─────────────────────────── Grupos de clientes (associativismo) ───────────────────────────
 CREATE TABLE erp_grupo_clientes (

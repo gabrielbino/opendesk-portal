@@ -1,3 +1,4 @@
+import { contar } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -159,7 +160,7 @@ export default function AdminSaude() {
                         <Badge variant="outline" className="font-mono text-xs">{m.prefix}</Badge>
                         <span className="text-sm capitalize">{m.module.replace(/_/g, " ")}</span>
                       </div>
-                      <span className="text-sm text-muted-foreground">{m.count} tabela(s)</span>
+                      <span className="text-sm text-muted-foreground">{contar(m.count, "tabela", "tabelas")}</span>
                     </div>
                   ))}
                 </div>

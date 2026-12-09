@@ -1,7 +1,7 @@
 [Unit]
 # ─────────────────────────────────────────────────────────────────────────────
 # Coletor de arquivos "Monitor de Pedidos" (OpenDesk) — serviço systemd (Linux).
-# Roda na VM srvappapi. Restart=always faz o coletor voltar sozinho após queda.
+# Roda na VM vm-apps. Restart=always faz o coletor voltar sozinho após queda.
 #
 # Os placeholders __USER__ / __COLETORDIR__ / __NODE__ são preenchidos pelo
 # install-service.sh. Para instalar manualmente, edite-os e copie este arquivo

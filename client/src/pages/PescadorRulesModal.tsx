@@ -1,15 +1,7 @@
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import RulesModal, { RuleItem } from "@/components/RulesModal";
 import { Separator } from "@/components/ui/separator";
 import { trpc } from "@/lib/trpc";
-import { Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 type Props = {
   open: boolean;
@@ -32,27 +24,12 @@ export default function PescadorRulesModal({ open, onOpenChange }: Props) {
   const isLoading = metaQuery.isLoading;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[95vw] max-w-2xl max-h-[90vh] flex flex-col gap-0 p-0 overflow-hidden">
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-card px-4 py-4 sm:px-6">
-          <DialogTitle className="min-w-0 flex-1 text-base font-semibold leading-tight sm:text-lg">
-            Regras do Painel Pescador
-          </DialogTitle>
-          <DialogClose asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0">
-              <X className="h-4 w-4" />
-              <span className="sr-only">Fechar</span>
-            </Button>
-          </DialogClose>
-        </div>
-
-        <DialogHeader className="sr-only">
-          <DialogDescription>
-            Como cada métrica do painel é calculada e o que determina os status e os filtros.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+    <RulesModal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Regras do Painel Pescador"
+      description="Como cada métrica do painel é calculada e o que determina os status e os filtros."
+    >
           {isLoading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -110,7 +87,12 @@ export default function PescadorRulesModal({ open, onOpenChange }: Props) {
                   <strong> ⚙ Premissas MC</strong> permite simular (what-if) sem salvar.
                 </p>
                 <div className="space-y-2">
-                  <RuleItem label="Frete" value={fracPct(meta?.mcVarFrete, 0.04)} description="Percentual de frete sobre o preço líquido." />
+                  <RuleItem
+                    label="Comissão"
+                    value={meta?.mcVarComissao == null ? "por produto" : fracPct(meta.mcVarComissao, 0)}
+                    description="Vazio = a comissão de cada produto, da tabela do vendedor da política (com a redução da política). Com valor, vale para todos os produtos. Incide sobre o preço já descontado o repasse."
+                  />
+                  <RuleItem label="Frete" value={fracPct(meta?.mcVarFrete, 0.04)} description="Percentual de frete sobre o preço líquido (já descontado o repasse)." />
                   <RuleItem label="Perdas / vencidos" value={fracPct(meta?.mcVarPerdasVencidos, 0.01)} description="Provisão para perdas e vencidos." />
                   <RuleItem label="Contratos" value={fracPct(meta?.mcVarContratos, 0.005)} description="Custo de contratos comerciais." />
                   <RuleItem label="Investimento empresa" value={fracPct(meta?.mcVarInvestEmp, 0)} description="Investimento da empresa." />
@@ -176,6 +158,48 @@ export default function PescadorRulesModal({ open, onOpenChange }: Props) {
               </section>
 
               <section>
+                <h3 className="mb-2 font-semibold text-foreground">Histórico de preço</h3>
+                <p className="mb-3 text-xs text-muted-foreground sm:text-sm">
+                  As vendas <strong>faturadas</strong> (notas fiscais) das políticas do painel, nos mesmos 15 dias úteis
+                  dos Pedidos. A pergunta da aba: a ALFA pagou o preço da política?
+                </p>
+                <div className="space-y-2">
+                  <RuleItem
+                    label="Praticado"
+                    value="valor líquido do item ÷ quantidade"
+                    description="O valor que a nota gravou, já com o desconto, sem ST. Não é recalculado: promoções e regras do ERP entram como saíram."
+                  />
+                  <RuleItem
+                    label="Política"
+                    value="a do dia da venda"
+                    description="Preço e desconto da política gravados na própria nota. Comparar com a política de hoje acusaria divergência sempre que ela mudasse depois da venda; a de hoje aparece abaixo, só quando é diferente."
+                  />
+                  <RuleItem
+                    label="Fora da política"
+                    value="diferença acima da tolerância"
+                    description="Diferença por unidade MAIOR que a tolerância (padrão R$ 0,01, que absorve arredondamento). Quem edita o Pescador ajusta a tolerância na própria aba; vale para todos e para a planilha."
+                  />
+                  <RuleItem
+                    label="Política sem preço"
+                    value="sempre destacada"
+                    description="A política estava sem preço no dia da venda e a venda saiu sem referência. Nunca conta como 'na política' — costuma ser cadastro a corrigir."
+                  />
+                  <RuleItem
+                    label="Impacto"
+                    value="diferença × quantidade"
+                    description="Positivo: a ALFA pagou a mais; negativo: pagou a menos. Em 'política sem preço', o número é o valor vendido sem referência."
+                  />
+                  <RuleItem
+                    label="Vencimento do lote"
+                    value="como está no cadastro"
+                    description="Vem do estoque de hoje: lote que já zerou aparece como 'sem estoque hoje'. A data não é reinterpretada — se estiver errada, corrige-se no cadastro."
+                  />
+                </div>
+              </section>
+
+              <Separator />
+
+              <section>
                 <h3 className="mb-2 font-semibold text-foreground">Observações</h3>
                 <ul className="list-disc space-y-1.5 pl-4 text-xs text-muted-foreground sm:text-sm">
                   <li>O <strong>Valor</strong> do comparativo é aproximado (preço atual) até a API de pedidos trazer o faturamento real.</li>
@@ -185,22 +209,7 @@ export default function PescadorRulesModal({ open, onOpenChange }: Props) {
               </section>
             </div>
           )}
-        </div>
-      </DialogContent>
-    </Dialog>
+    </RulesModal>
   );
 }
 
-function RuleItem({ label, value, description }: { label: string; value: string; description: string }) {
-  return (
-    <div className="rounded-md border border-border bg-muted/30 px-3 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-foreground sm:text-sm">{label}</span>
-        <span className="shrink-0 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary sm:text-xs">
-          {value}
-        </span>
-      </div>
-      <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground sm:text-xs">{description}</p>
-    </div>
-  );
-}

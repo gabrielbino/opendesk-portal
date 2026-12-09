@@ -1,5 +1,4 @@
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -8,7 +7,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { type Agenda, DIAS_SEMANA_LABEL, DIAS_SEMANA_NOME, normalizarAgenda } from "@shared/agenda";
+import { type Agenda, normalizarAgenda } from "@shared/agenda";
+import DiasSemanaChips from "@/components/DiasSemanaChips";
 
 /**
  * Configuração de agenda PADRÃO do projeto — dias da semana (chips marcáveis) + faixa de
@@ -49,12 +49,6 @@ export function AgendaConfig({
 }: AgendaConfigProps) {
   const agenda = normalizarAgenda(value);
 
-  const toggleDia = (d: number) => {
-    const set = new Set(agenda.diasSemana);
-    if (set.has(d)) set.delete(d);
-    else set.add(d);
-    onChange({ ...agenda, diasSemana: Array.from(set).sort((a, b) => a - b) });
-  };
 
   const setHoraInicio = (h: number) =>
     onChange({ ...agenda, horaInicio: h, horaFim: Math.max(h, agenda.horaFim) });
@@ -66,26 +60,11 @@ export function AgendaConfig({
       {/* Dias da semana */}
       <div className="space-y-2">
         <Label className="text-sm font-medium">{diasLabel}</Label>
-        <div className="flex flex-wrap gap-1.5">
-          {DIAS_SEMANA_LABEL.map((label, d) => {
-            const ativo = agenda.diasSemana.includes(d);
-            return (
-              <Button
-                key={d}
-                type="button"
-                size="sm"
-                variant={ativo ? "default" : "outline"}
-                disabled={disabled}
-                aria-pressed={ativo}
-                title={DIAS_SEMANA_NOME[d]}
-                onClick={() => toggleDia(d)}
-                className={cn("h-9 w-11 px-0 tabular-nums", ativo && "shadow-sm")}
-              >
-                {label}
-              </Button>
-            );
-          })}
-        </div>
+        <DiasSemanaChips
+          value={agenda.diasSemana}
+          onChange={(diasSemana) => onChange({ ...agenda, diasSemana })}
+          disabled={disabled}
+        />
       </div>
 
       {/* Janela de horário */}

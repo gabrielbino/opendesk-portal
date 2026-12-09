@@ -2,7 +2,7 @@
 
 Bot de WhatsApp que, em horários agendados, consulta o SQL Server (DMD/ERP),
 gera a imagem do painel "Pedidos Sem ST" (Python/Pillow) e envia para um grupo do
-WhatsApp via `whatsapp-web.js` (sem API oficial da Meta).
+WhatsApp via `@wppconnect-team/wppconnect` (sem API oficial da Meta).
 
 **Diferente da versão original**, ele não tem painel web próprio nem arquivos JSON:
 é gerenciado pelo submódulo **Comercial → Envio de Parcial** do portal OpenDesk e
@@ -42,7 +42,7 @@ node index.js
 Na primeira vez, o QR Code aparece **no portal** (Comercial → Envio de Parcial →
 "Conectar WhatsApp") e também no terminal. Escaneie pelo celular
 (Dispositivos conectados → Conectar dispositivo). A sessão fica salva em
-`.wwebjs_auth/`.
+`.wpp_auth/`.
 
 ## Rodar em background (PM2)
 
@@ -62,7 +62,7 @@ Comandos úteis: `pm2 logs bot-envio-parcial`, `pm2 restart bot-envio-parcial`.
 
 ```bash
 # apaga a sessão e força novo QR
-rmdir /s /q .wwebjs_auth   # Windows
+rmdir /s /q .wpp_auth   # Windows
 pm2 restart bot-envio-parcial
 # escaneie o novo QR pelo portal
 ```

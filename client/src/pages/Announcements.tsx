@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { contar } from "@/lib/plural";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,6 +25,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import SubmodulePage from "@/components/templates/SubmodulePage";
+import ConfirmDialog from "@/components/ConfirmDialog";
 
 type AnnouncementType = "info" | "warning" | "success" | "error";
 
@@ -101,11 +103,11 @@ export default function Announcements() {
     setShowCreateModal(true);
   };
 
-  const handleDelete = (id: number) => {
-    if (confirm("Tem certeza que deseja excluir esta noticia?")) {
-      deleteMutation.mutate({ id });
-    }
-  };
+  /**
+   * Comunicado que o operador pediu para excluir — guarda o TÍTULO junto, não só o id, para a
+   * confirmação dizer qual é. "Tem certeza?" sozinho obriga a fechar, conferir e clicar de novo.
+   */
+  const [paraExcluir, setParaExcluir] = useState<{ id: number; title: string } | null>(null);
 
   const getTypeIcon = (type: AnnouncementType) => {
     switch (type) {
@@ -149,7 +151,7 @@ export default function Announcements() {
       <div className="space-y-4">
         {/* Summary */}
         <div className="flex items-center justify-between">
-          <Badge variant="secondary">{announcements.length} comunicado(s)</Badge>
+          <Badge variant="secondary">{contar(announcements.length, "comunicado", "comunicados")}</Badge>
         </div>
 
         {/* Announcements List */}
@@ -212,7 +214,7 @@ export default function Announcements() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => handleDelete(announcement.id)}
+                        onClick={() => setParaExcluir({ id: announcement.id, title: announcement.title })}
                         className="h-8 w-8 p-0 text-destructive hover:text-destructive"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -296,6 +298,26 @@ export default function Announcements() {
             </div>
           </DialogContent>
         </Dialog>
+
+        {/*
+          Confirmação de exclusão no padrão do projeto (`ConfirmDialog`) — era um `window.confirm`,
+          que é modal do NAVEGADOR: visual de sistema operacional no meio do portal, sem o tom de
+          ação destrutiva, sem estado de carregando e travando a aba enquanto está aberto.
+        */}
+        <ConfirmDialog
+          open={paraExcluir !== null}
+          onOpenChange={(aberto) => !aberto && setParaExcluir(null)}
+          title={`Excluir "${paraExcluir?.title ?? ""}"?`}
+          description="O comunicado sai da página inicial de todos os usuários. Não dá para desfazer."
+          confirmLabel="Excluir"
+          destructive
+          /* `mutateAsync`, não `mutate`: é o que faz o botão mostrar carregando e o dialog só
+             fechar no sucesso — se falhar, ele lança, o dialog fica aberto e o `onError` da
+             mutation dá o toast. */
+          onConfirm={async () => {
+            if (paraExcluir) await deleteMutation.mutateAsync({ id: paraExcluir.id });
+          }}
+        />
       </div>
     </SubmodulePage>
   );

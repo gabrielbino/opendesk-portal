@@ -3,7 +3,7 @@
 # Coletor "Monitor de Pedidos" — instalar como serviço systemd (Linux)
 # ─────────────────────────────────────────────────────────────────────────────
 # Registra o coletor como serviço com Restart=always. Espelha o instalador do
-# bot de Parcial. Rode na VM srvappapi, na pasta do coletor.
+# bot de Parcial. Rode na VM vm-apps, na pasta do coletor.
 #
 # Uso (na pasta do coletor, com sudo):
 #   sudo bash scripts/install-service.sh

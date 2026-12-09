@@ -1,6 +1,6 @@
 # OpenDesk — do portal interno ao produto implantável
 
-Documento-mestre do esforço de transformar o portal (ex-OpenDesk/OpenDesk) em um **produto
+Documento-mestre do esforço de transformar um portal corporativo interno em um **produto
 genérico e implantável**, com as integrações rodando localmente e orquestradas por
 `docker-compose` ("produto na caixa"). Complementa o `CLAUDE.md` (que descreve o portal em si).
 
@@ -12,8 +12,8 @@ genérico e implantável**, com as integrações rodando localmente e orquestrad
   cliente atual + **UI para cadastrar/testar queries nomeadas**.
 - **Runtime:** `docker-compose` (portal + bancos + query-api + erp-demo + wa-gateway + collector).
 - **WhatsApp:** gateway real (`whatsapp-web.js`), pareando um número dedicado.
-- **ERP → ERP:** genericizar tudo, **incluindo o enum** de status de chamado
-  (`Pendente ERP` → `Pendente ERP`) com ajuste de schema + re-seed.
+- **ERP genérico:** nenhuma referência ao ERP de origem, **incluindo o enum** de status de chamado
+  (`Pendente ERP`) com ajuste de schema + re-seed.
 - **Repositório:** repo pessoal novo, **histórico zerado**, push só no final (após sanitização).
   O `origin` da empresa foi renomeado para `empresa` (sem push acidental).
 
@@ -54,10 +54,10 @@ Ver `server/erpQueries.ts` para o parse exato. Resumo:
 ## Fases
 
 - **Fase 0 — rodar local** ✅ (docker MySQL + `drizzle-kit push` + seed admin; `pnpm dev`).
-- **Fase 1 — rebrand visível** ✅ (OpenDesk/OpenDesk → OpenDesk; `tsc` verde).
+- **Fase 1 — rebrand visível** ✅ (marca de origem → OpenDesk; `tsc` verde).
 - **Fase 2 — integrações como produto** 🔨
-  - 2a. Genericizar nomes de código/env (opendesk→genérico) e **ERP→ERP incl. enum + re-seed**.
-    ✅ FEITO — `erpApi.ts`/`erpQueries.ts`, `ERP_API_*`, marca `OpenDesk→OpenDesk`, enum de status
+  - 2a. Genericizar nomes de código/env e o ERP (**incl. enum + re-seed**).
+    ✅ FEITO — `erpApi.ts`/`erpQueries.ts`, `ERP_API_*`, marca OpenDesk, enum de status
     `Pendente ERP` (schema + ALTER no banco). `tsc` verde; testes afetados verdes.
     ⚠️ `vitest run server/` só fica 100% verde com `DATABASE_URL` no ambiente (o vitest não lê o `.env`).
   - 2b. **query-api** + **demo-erp-db** (painéis com dados). ✅ FEITO — Indicadores, Rupturas,
@@ -89,7 +89,7 @@ Ver `server/erpQueries.ts` para o parse exato. Resumo:
   re-bootstrap:** `docker compose down -v && docker compose up -d`.
 - **Só o banco (para dev com hot reload):** `docker compose up -d db` e então `pnpm dev`.
 - **Bootstrap** (o que roda sozinho no 1º `up`, quando o volume está vazio):
-  `scripts/bootstrap/schema.sql` (108 tabelas) → `scripts/bootstrap/seed.sql` (admin + departamentos
+  `scripts/bootstrap/schema.sql` (149 tabelas) → `scripts/bootstrap/seed.sql` (admin + departamentos
   + singletons de config) → `services/demo-erp/seed.sql` (ERP sintético) →
   `services/demo-erp/queries-seed.sql` (queries nomeadas). Para rodar à mão num MySQL já de pé, aplique
   os 4 na ordem (o `seed.sql` assume banco `opendesk`; os de demo criam/usam `demo_erp`).

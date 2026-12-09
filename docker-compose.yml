@@ -13,7 +13,7 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: dev
       MYSQL_DATABASE: opendesk        # init roda com este banco como padrão
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_bin
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_bin --default-time-zone=+00:00
     ports:
       - "127.0.0.1:3306:3306"   # só localhost (dev/host); nunca exposto na internet
     volumes:
@@ -23,7 +23,9 @@ services:
       - ./scripts/bootstrap/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
       - ./scripts/bootstrap/demo.sql:/docker-entrypoint-initdb.d/02-z-demo.sql:ro
       - ./services/demo-erp/seed.sql:/docker-entrypoint-initdb.d/03-demo-erp.sql:ro
+      - ./services/demo-erp/modulos.sql:/docker-entrypoint-initdb.d/03-z-demo-erp-modulos.sql:ro
       - ./services/demo-erp/queries-seed.sql:/docker-entrypoint-initdb.d/04-demo-queries.sql:ro
+      - ./services/demo-erp/modulos-portal.sql:/docker-entrypoint-initdb.d/05-demo-portal-modulos.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pdev"]
       interval: 5s
@@ -47,6 +49,13 @@ services:
       db:
         condition: service_healthy
 
+  # Grafana/Zabbix FICTÍCIO para Administração → Monitoramento (services/demo-grafana).
+  demo-grafana:
+    build: ./services/demo-grafana
+    restart: unless-stopped
+    environment:
+      PORT: "4100"
+
   portal:
     build:
       context: .
@@ -67,6 +76,8 @@ services:
       ERP_API_SENHA: portal-dev
       MONITOR_AGENTE_TOKEN: dev-wa-token
       CRON_SHARED_TOKEN: dev-cron-token
+      GRAFANA_URL: http://demo-grafana:4100
+      GRAFANA_TOKEN: demo-grafana-token
     ports:
       - "127.0.0.1:3000:3000"   # em prod o acesso público é via Caddy (deploy/)
     volumes:
@@ -78,7 +89,7 @@ services:
         condition: service_started
 
   # One-shot: espera o portal e dispara os syncs uma vez, para os painéis baseados
-  # em sync (Rupturas/Superestocados/Validades/Pescador) já subirem populados.
+  # em sync (Rupturas/Superestocados/Validades/Pescador/Indicadores) já subirem populados.
   sync-init:
     image: curlimages/curl:8.11.0
     depends_on:
@@ -91,7 +102,8 @@ services:
       - |
         echo "aguardando o portal..."
         until curl -sf http://portal:3000 >/dev/null 2>&1; do sleep 3; done
-        for job in rupturas-sync superestocados-produtos-sync superestocados-vendas-sync validades-curtas-sync pescador-sync; do
+        for job in rupturas-sync superestocados-produtos-sync superestocados-vendas-sync validades-curtas-sync \
+                   pescador-sync pescador-pedidos-sync compradores-marcas-sync indicadores-pedidos-layout-snapshot; do
           echo "→ sync $job"
           curl -s -X POST "http://portal:3000/api/scheduled/$job" \
             -H "Authorization: Bearer $$CRON_SHARED_TOKEN" -H "Content-Type: application/json" >/dev/null || true

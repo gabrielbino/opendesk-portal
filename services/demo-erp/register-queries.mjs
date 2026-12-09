@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 /**
- * Registra as queries nomeadas (queries.json) na query-api via /admin.
+ * Registra as queries nomeadas (queries.json + modulos/*.queries.json) na query-api via /admin.
  * Sem dependências (usa o fetch global do Node 18+).
  *
  * Uso:  node services/demo-erp/register-queries.mjs
  * Env:  QAPI_URL (default http://localhost:4000)
  *       QAPI_ADMIN_USER / QAPI_ADMIN_PASSWORD (default admin/admin)
  */
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 
 const BASE = process.env.QAPI_URL || "http://localhost:4000";
 const USER = process.env.QAPI_ADMIN_USER || "admin";
 const PASS = process.env.QAPI_ADMIN_PASSWORD || "admin";
 
 const queries = JSON.parse(await readFile(new URL("./queries.json", import.meta.url), "utf8"));
+const modulos = new URL("./modulos/", import.meta.url);
+for (const f of (await readdir(modulos)).filter((f) => f.endsWith(".queries.json")).sort()) {
+  queries.push(...JSON.parse(await readFile(new URL(f, modulos), "utf8")));
+}
 
 const login = await fetch(`${BASE}/api/auth/login`, {
   method: "POST",

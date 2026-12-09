@@ -1,0 +1,52 @@
+[
+  {
+    "chave": "prod_precificacao",
+    "descricao": "Precificador — catálogo de produtos (parâmetro cod_estabe: 1=SC, 2=RS; o estoque é do estabelecimento).",
+    "sql_text": "SELECT p.cod_produto AS Cod_Produto, p.descricao AS Descricao, p.tipo AS tipo, p.fornecedor AS Fornecedor, p.sub_linha AS SubLinha, p.cod_clatri AS Cod_ClaTri, COALESCE(e.qt_estoque, 0) AS qt_estoque, p.des_generica AS Des_Generica, p.des_comercial AS Des_Comercial, p.principio AS Principio, p.unidade_venda AS Unidade_Venda, p.caixa_fechada AS Caixa_Fechada, p.cod_barra AS Cod_Barra, p.dun14 AS Dun14, p.cod_ncm AS Cod_NCM, p.cod_cest AS Cod_CEST FROM erp_precificador_produto p LEFT JOIN erp_precificador_estoque e ON e.cod_produto = p.cod_produto AND e.cod_estabe = :cod_estabe ORDER BY p.descricao"
+  },
+  {
+    "chave": "calc_precificacao_sc",
+    "descricao": "Precificador — cálculo SC (estabe 1, cod_rt 200): custo, ICMS (efetivo quando há PIS/COFINS), PIS/COFINS, MC e markup. Parâmetros: cod_produto (lista), comissao, extra, frete (frações).",
+    "sql_text": "SELECT b.codigo, b.vl_cmc, CASE WHEN b.pc_piscofins > 0 THEN ROUND(b.pc_icms_nom - b.pc_icms_nom * b.pc_redicms / 100, 4) ELSE b.pc_icms_nom END AS pc_icms, b.pc_redicms, b.pc_piscofins, b.prc_venda, b.prc_fabric17, ROUND(b.P * b.ief, 2) AS vl_icms, CASE WHEN b.P <= 0 OR b.C <= 0 THEN 0 ELSE ROUND((b.P - b.P * b.ief - (b.P - b.P * b.ief) * b.pis - b.P * (b.com + b.ext + b.fre) - b.C) / b.P * 100, 2) END AS mc, CASE WHEN b.P <= 0 OR b.C <= 0 THEN 0 ELSE ROUND((b.P - b.C) / b.C * 100, 2) END AS mkp, b.cod_cst, b.cod_rt, b.ct FROM ( SELECT p.cod_produto AS codigo, pr.vl_cmc, r.pc_icms AS pc_icms_nom, r.pc_redicms, p.pc_piscofins, pr.prc_venda, pr.prc_fabric17, pr.prc_fabric17 AS P, pr.vl_cmc AS C, r.pc_icms / 100 * (1 - r.pc_redicms / 100) AS ief, p.pc_piscofins / 100 AS pis, prm.com, prm.ext, prm.fre, p.cod_cst, r.cod_rt, p.cod_clatri AS ct FROM erp_precificador_produto p JOIN erp_precificador_preco pr ON pr.cod_produto = p.cod_produto AND pr.uf = 'SC' JOIN erp_precificador_regra r ON r.uf = 'SC' AND r.ct = p.cod_clatri CROSS JOIN (SELECT CAST(:comissao AS DECIMAL(12,6)) AS com, CAST(:extra AS DECIMAL(12,6)) AS ext, CAST(:frete AS DECIMAL(12,6)) AS fre) prm WHERE p.cod_produto IN (:cod_produto) ) b ORDER BY b.codigo"
+  },
+  {
+    "chave": "calc_precificacao_rs",
+    "descricao": "Precificador — cálculo RS (estabe 2, cod_rt 51): ICMS nominal, redução, diferimento, ST (PMPF/MVA), MC e markup. Parâmetros: cod_produto (lista), comissao, extra, frete, txst_extra (frações).",
+    "sql_text": "SELECT s.codigo, s.vl_cmc, s.pc_icms, s.pc_redicms, s.pc_diferimento, s.pc_piscofins, s.prc_venda, s.prc_fabric17, s.vl_pmpf, s.pc_mva, s.pc_recbaseicmssst, s.pc_debicms, ROUND(s.P * s.ief, 2) AS vl_icms, ROUND(s.st, 2) AS vl_st, ROUND(CASE WHEN s.st > 0 THEN s.P + s.st ELSE s.P END, 2) AS vl_comst, CASE WHEN s.P <= 0 OR s.C <= 0 THEN 0 ELSE ROUND(s.P - s.P * (s.ief + s.pisfr + s.com + s.ext + s.fre) - s.st * (s.fre + s.txst) - s.C, 2) END AS vl_mc, CASE WHEN s.P <= 0 OR s.C <= 0 THEN 0 ELSE ROUND((s.P - s.P * (s.ief + s.pisfr + s.com + s.ext + s.fre) - s.st * (s.fre + s.txst) - s.C) / s.P * 100, 2) END AS mc, CASE WHEN s.P <= 0 OR s.C <= 0 THEN 0 ELSE ROUND((s.P - s.C) / s.C * 100, 2) END AS mkp, s.cod_cst, s.cod_rt, s.ct FROM ( SELECT b.*, GREATEST(0, CASE WHEN b.vl_pmpf > 0 THEN b.vl_pmpf * (1 - b.pc_recbaseicmssst / 100) * b.pc_debicms / 100 - b.nom * (1 - b.pc_redicms / 100) * b.P ELSE b.P * ((1 + b.pc_mva / 100) * (1 - b.pc_recbaseicmssst / 100) * b.nom - b.nom * (1 - b.pc_redicms / 100)) END) AS st FROM ( SELECT p.cod_produto AS codigo, pr.vl_cmc, r.pc_icms, r.pc_redicms, r.pc_diferimento, p.pc_piscofins, pr.prc_venda, pr.prc_fabric17, pr.vl_pmpf, r.pc_mva, r.pc_recbaseicmssst, r.pc_debicms, pr.prc_fabric17 AS P, pr.vl_cmc AS C, r.pc_icms / 100 AS nom, r.pc_icms / 100 * (1 - r.pc_redicms / 100) * (1 - r.pc_diferimento / 100) AS ief, (1 - r.pc_icms / 100 * (1 - r.pc_diferimento / 100)) * p.pc_piscofins / 100 AS pisfr, prm.com, prm.ext, prm.fre, prm.txst, p.cod_cst, r.cod_rt, p.cod_clatri AS ct FROM erp_precificador_produto p JOIN erp_precificador_preco pr ON pr.cod_produto = p.cod_produto AND pr.uf = 'RS' JOIN erp_precificador_regra r ON r.uf = 'RS' AND r.ct = p.cod_clatri CROSS JOIN (SELECT CAST(:comissao AS DECIMAL(12,6)) AS com, CAST(:extra AS DECIMAL(12,6)) AS ext, CAST(:frete AS DECIMAL(12,6)) AS fre, CAST(:txst_extra AS DECIMAL(12,6)) AS txst) prm WHERE p.cod_produto IN (:cod_produto) ) b ) s ORDER BY s.codigo"
+  },
+  {
+    "chave": "calc_precificacao_pr",
+    "descricao": "Precificador — cálculo PR (cod_rt 41), mesma forma do RS. Parâmetros: cod_produto (lista), comissao, extra, frete, txst_extra (frações).",
+    "sql_text": "SELECT s.codigo, s.vl_cmc, s.pc_icms, s.pc_redicms, s.pc_diferimento, s.pc_piscofins, s.prc_venda, s.prc_fabric17, s.vl_pmpf, s.pc_mva, s.pc_recbaseicmssst, s.pc_debicms, ROUND(s.P * s.ief, 2) AS vl_icms, ROUND(s.st, 2) AS vl_st, ROUND(CASE WHEN s.st > 0 THEN s.P + s.st ELSE s.P END, 2) AS vl_comst, CASE WHEN s.P <= 0 OR s.C <= 0 THEN 0 ELSE ROUND(s.P - s.P * (s.ief + s.pisfr + s.com + s.ext + s.fre) - s.st * (s.fre + s.txst) - s.C, 2) END AS vl_mc, CASE WHEN s.P <= 0 OR s.C <= 0 THEN 0 ELSE ROUND((s.P - s.P * (s.ief + s.pisfr + s.com + s.ext + s.fre) - s.st * (s.fre + s.txst) - s.C) / s.P * 100, 2) END AS mc, CASE WHEN s.P <= 0 OR s.C <= 0 THEN 0 ELSE ROUND((s.P - s.C) / s.C * 100, 2) END AS mkp, s.cod_cst, s.cod_rt, s.ct FROM ( SELECT b.*, GREATEST(0, CASE WHEN b.vl_pmpf > 0 THEN b.vl_pmpf * (1 - b.pc_recbaseicmssst / 100) * b.pc_debicms / 100 - b.nom * (1 - b.pc_redicms / 100) * b.P ELSE b.P * ((1 + b.pc_mva / 100) * (1 - b.pc_recbaseicmssst / 100) * b.nom - b.nom * (1 - b.pc_redicms / 100)) END) AS st FROM ( SELECT p.cod_produto AS codigo, pr.vl_cmc, r.pc_icms, r.pc_redicms, r.pc_diferimento, p.pc_piscofins, pr.prc_venda, pr.prc_fabric17, pr.vl_pmpf, r.pc_mva, r.pc_recbaseicmssst, r.pc_debicms, pr.prc_fabric17 AS P, pr.vl_cmc AS C, r.pc_icms / 100 AS nom, r.pc_icms / 100 * (1 - r.pc_redicms / 100) * (1 - r.pc_diferimento / 100) AS ief, (1 - r.pc_icms / 100 * (1 - r.pc_diferimento / 100)) * p.pc_piscofins / 100 AS pisfr, prm.com, prm.ext, prm.fre, prm.txst, p.cod_cst, r.cod_rt, p.cod_clatri AS ct FROM erp_precificador_produto p JOIN erp_precificador_preco pr ON pr.cod_produto = p.cod_produto AND pr.uf = 'PR' JOIN erp_precificador_regra r ON r.uf = 'PR' AND r.ct = p.cod_clatri CROSS JOIN (SELECT CAST(:comissao AS DECIMAL(12,6)) AS com, CAST(:extra AS DECIMAL(12,6)) AS ext, CAST(:frete AS DECIMAL(12,6)) AS fre, CAST(:txst_extra AS DECIMAL(12,6)) AS txst) prm WHERE p.cod_produto IN (:cod_produto) ) b ) s ORDER BY s.codigo"
+  },
+  {
+    "chave": "curva_prod_venda",
+    "descricao": "Precificador — curva ABC de venda (últimos 60 dias, todos os estabelecimentos). Sem parâmetros.",
+    "sql_text": "SELECT t.Cod_Produto, t.qtde, t.PercentualAcumulado, CASE WHEN t.PercentualAcumulado <= 80 THEN 'A' WHEN t.PercentualAcumulado <= 95 THEN 'B' ELSE 'C' END AS CurvaABC FROM ( SELECT v.cod_produto AS Cod_Produto, SUM(v.qtd) AS qtde, ROUND(100 * SUM(SUM(v.qtd)) OVER (ORDER BY SUM(v.qtd) DESC, v.cod_produto ROWS UNBOUNDED PRECEDING) / SUM(SUM(v.qtd)) OVER (), 2) AS PercentualAcumulado FROM ( SELECT cod_produto, qtd_venda AS qtd FROM erp_vendas WHERE data >= DATE_SUB(CURDATE(), INTERVAL 60 DAY) UNION ALL SELECT cod_produto, qtd_venda FROM erp_precificador_venda WHERE data >= DATE_SUB(CURDATE(), INTERVAL 60 DAY) ) v GROUP BY v.cod_produto HAVING SUM(v.qtd) > 0 ) t ORDER BY t.PercentualAcumulado"
+  },
+  {
+    "chave": "solicitante_sc",
+    "descricao": "Precificador — solicitantes de SC (código 0 = a própria empresa). Sem parâmetros.",
+    "sql_text": "SELECT codigo AS Codigo, nome AS Solicitante FROM erp_precificador_solicitante WHERE uf = 'SC' ORDER BY codigo"
+  },
+  {
+    "chave": "solicitante_rs",
+    "descricao": "Precificador — solicitantes de RS (código 0 = a própria empresa). Sem parâmetros.",
+    "sql_text": "SELECT codigo AS Codigo, nome AS Solicitante FROM erp_precificador_solicitante WHERE uf = 'RS' ORDER BY codigo"
+  },
+  {
+    "chave": "cliente_sc",
+    "descricao": "Precificador — clientes de SC (Cnpj, Codigo, Razaosocial, cod_regiao, Cidade, Estado). Sem parâmetros.",
+    "sql_text": "SELECT cnpj AS Cnpj, codigo AS Codigo, razao_social AS Razaosocial, cod_regiao, cidade AS Cidade, uf AS Estado FROM erp_precificador_cliente WHERE uf = 'SC' ORDER BY razao_social"
+  },
+  {
+    "chave": "cliente_rs",
+    "descricao": "Precificador — clientes de RS (Cnpj, Codigo, Razaosocial, cod_regiao, Cidade, Estado). Sem parâmetros.",
+    "sql_text": "SELECT cnpj AS Cnpj, codigo AS Codigo, razao_social AS Razaosocial, cod_regiao, cidade AS Cidade, uf AS Estado FROM erp_precificador_cliente WHERE uf = 'RS' ORDER BY razao_social"
+  },
+  {
+    "chave": "conta_corrente",
+    "descricao": "Precificador — contas correntes (verbas) da região. Parâmetro: estado (SC|RS).",
+    "sql_text": "SELECT codigo, nome FROM erp_precificador_conta_corrente WHERE estado = :estado ORDER BY nome"
+  }
+]

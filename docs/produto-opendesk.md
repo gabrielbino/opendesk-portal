@@ -36,6 +36,10 @@ genérico e implantável**, com as integrações rodando localmente e orquestrad
 
 ### Queries nomeadas consumidas (chave → parâmetros → colunas esperadas)
 
+São 42 no total: as do núcleo abaixo + as de cada módulo em `services/demo-erp/modulos/*.queries.json`
+(Formação de Preço, Pescador/Pedidos Cortados, Compras/Repasses, Relatórios, Portal do Cliente,
+Layouts de Integração). Depois de mexer em `modulos/`, rode `node services/demo-erp/montar.mjs`.
+
 Ver `server/erpQueries.ts` para o parse exato. Resumo:
 
 | chave | parâmetros | colunas principais retornadas |
@@ -46,7 +50,7 @@ Ver `server/erpQueries.ts` para o parse exato. Resumo:
 | `qtd_pedido_cortado_layout` | — | `Layout, Estado, Qt_Ped, VALOR, DT_HORA` |
 | `qtd_pedido_dia` | — | `Layout, Estado, Qt_Ped` |
 | `grupo_clientes_cnpj` | — | `Cgc_Cpf, Cod_GrpCli, Des_GrpCli` |
-| `pescador_3` (codigoQuery 15) | `empresa, idPolCom, regiaoTributaria, varFrete, varPerdasVencidos, varContratos, varInvestEmp, varAssociativismo` | superset de Triagem/MC (ver tipo `PescadorTriagemRow`) |
+| `pescador_triagem`, `pescador_pedidos`, `pescador_historico` | política, premissas (`var*`), janela de dias | Triagem/MC, pedidos eletrônicos e notas — ver `server/erpQueries.ts` |
 
 > Números podem vir em formato BR ("1.234,56"); datas em ISO ou DD/MM/YYYY. O portal já normaliza.
 > A 1ª coluna pode vir com BOM UTF-8 — o portal remove (`stripBomKeys`).

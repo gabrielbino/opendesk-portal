@@ -37,7 +37,9 @@ async function run() {
       ["seed opendesk (admin + singletons)", "USE `opendesk`;\n" + (await read("scripts/bootstrap/seed.sql"))],
       ["demo opendesk (pessoas, chamados, projetos, inventário)", "USE `opendesk`;\n" + (await read("scripts/bootstrap/demo.sql"))],
       ["demo_erp (tabelas + dados)", await read("services/demo-erp/seed.sql")],
+      ["demo_erp — módulos (preço, pescador, compras, relatórios, cliente, layouts)", await read("services/demo-erp/modulos.sql")],
       ["queries nomeadas", await read("services/demo-erp/queries-seed.sql")],
+      ["demo opendesk — dados dos módulos (repasses, layouts, cliente, monitoramento)", await read("services/demo-erp/modulos-portal.sql")],
     ];
     for (const [label, sqlText] of steps) {
       process.stdout.write(`→ ${label}… `);

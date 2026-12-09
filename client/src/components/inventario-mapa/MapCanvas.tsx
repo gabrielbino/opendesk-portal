@@ -22,7 +22,7 @@ import { EquipmentPanel } from "./EquipmentPanel";
 import { EquipmentFormDialog } from "./dialogs/EquipmentFormDialog";
 import { SetorFormDialog } from "./dialogs/SetorFormDialog";
 import { ConfirmDeleteDialog } from "./dialogs/ConfirmDeleteDialog";
-import { equipmentColors } from "./constants";
+import { corDoTipo } from "./constants";
 
 const nodeTypes = { equipment: EquipmentNode, setor: SetorNode, area: AreaNode };
 
@@ -261,7 +261,7 @@ export function MapCanvas({ maximized, onToggleMaximize }: MapCanvasProps) {
           nodeColor={(n) => {
             if (n.type === "area") return `${(n.data as unknown as AreaNodeData).area.cor}55`;
             if (n.type === "setor") return (n.data as unknown as SetorNodeData).setor.cor;
-            return equipmentColors[(n.data as unknown as EquipmentNodeData).equipment.tipo];
+            return corDoTipo((n.data as unknown as EquipmentNodeData).equipment.tipo);
           }}
           style={{
             background: isDark ? "#111A2C" : "#FFFFFF",

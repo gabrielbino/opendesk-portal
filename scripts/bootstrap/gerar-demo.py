@@ -323,18 +323,20 @@ ins("inventario_mapa_setores", [{"id": s, "nome": n, "cor": c, "areaId": a, "pos
 equip = []
 for k, (sid, snome, _, _, x, y, w, h) in enumerate(setores):
     for j in range(R.randint(3, 5)):
-        tipo = R.choice(["Computador", "Computador", "Notebook", "Impressora"]) if sid != "set-ti" else R.choice(["Computador", "Servidor", "Switch"])
+        # O mapa só conhece o tipo "Computador" (shared/inventarioMapa.ts); a variedade fica no nome.
+        papel = R.choice(["PC", "PC", "NB"]) if sid != "set-ti" else R.choice(["PC", "SRV", "NB"])
+        tipo = "Computador"
         quem = R.choice([2, 3, 4, 5, 6, 7])
         equip.append({"id": f"eq-{k}-{j}", "tipo": tipo, "setorId": sid, "posX": x + 30 + (j % 3) * 70,
-                      "posY": y + 40 + (j // 3) * 80, "nome": f"{snome[:3].upper()}-{tipo[:3].upper()}-{j + 1:02d}",
+                      "posY": y + 40 + (j // 3) * 80, "nome": f"{snome[:3].upper()}-{papel}-{j + 1:02d}",
                       "patrimonio": f"PAT-{2000 + k * 10 + j}", "mac": ":".join(f"{R.randint(0, 255):02X}" for _ in range(6)),
-                      "sistemaOperacional": R.choice(["Windows 11 Pro", "Windows 10 Pro", "Ubuntu 24.04"]) if tipo in ("Computador", "Notebook", "Servidor") else None,
+                      "sistemaOperacional": "Ubuntu 24.04" if papel == "SRV" else R.choice(["Windows 11 Pro", "Windows 10 Pro"]),
                       "responsavel": NOME[quem], "departamento": snome,
                       "status": R.choices(["Online", "Offline", "Alerta", "Manutencao"], [70, 15, 10, 5])[0],
                       "perifericos": [], "createdAt": Rel(-200 * DIA), "updatedAt": Rel(-int(R.uniform(0.1, 9) * DIA)),
                       "fabricante": R.choice(["Dell", "Lenovo", "HP"]), "modelo": None, "serial": None,
-                      "processador": "Intel Core i5" if tipo in ("Computador", "Notebook") else None,
-                      "memoriaGB": 16 if tipo in ("Computador", "Notebook") else None, "disco": None,
+                      "processador": "Intel Xeon E-2334" if papel == "SRV" else "Intel Core i5",
+                      "memoriaGB": 32 if papel == "SRV" else 16, "disco": None,
                       "ipv4": f"10.0.{k + 1}.{20 + j}", "coletadoEm": Rel(-int(R.uniform(1, 72) * HORA))})
 ins("inventario_mapa_equipamentos", equip)
 

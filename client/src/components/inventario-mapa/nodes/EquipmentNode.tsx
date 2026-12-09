@@ -1,7 +1,7 @@
 import { memo } from "react";
 import type { NodeProps } from "@xyflow/react";
 import type { Equipment } from "@shared/inventarioMapa";
-import { equipmentIcons, equipmentColors, statusColors } from "../constants";
+import { corDoTipo, iconeDoTipo, statusColors } from "../constants";
 
 export interface EquipmentNodeData {
   equipment: Equipment;
@@ -10,8 +10,8 @@ export interface EquipmentNodeData {
 
 function EquipmentNodeInner({ data, selected }: NodeProps) {
   const { equipment, dimmed } = data as unknown as EquipmentNodeData;
-  const Icon = equipmentIcons[equipment.tipo];
-  const color = equipmentColors[equipment.tipo];
+  const Icon = iconeDoTipo(equipment.tipo);
+  const color = corDoTipo(equipment.tipo);
   const statusColor = statusColors[equipment.geral.status];
 
   return (

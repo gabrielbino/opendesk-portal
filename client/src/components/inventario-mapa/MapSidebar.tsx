@@ -10,7 +10,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useNetworkMap } from "./NetworkMapContext";
-import { equipmentIcons, equipmentColors, statusColors, statusLabels } from "./constants";
+import { corDoTipo, equipmentColors, iconeDoTipo, statusColors, statusLabels } from "./constants";
 
 export function MapSidebar() {
   const {
@@ -55,8 +55,8 @@ export function MapSidebar() {
     setFilters((prev) => ({ ...prev, status: prev.status.includes(status) ? prev.status.filter((s) => s !== status) : [...prev.status, status] }));
 
   const renderItem = (eq: Equipment) => {
-    const Icon = equipmentIcons[eq.tipo];
-    const color = equipmentColors[eq.tipo];
+    const Icon = iconeDoTipo(eq.tipo);
+    const color = corDoTipo(eq.tipo);
     return (
       <button
         key={eq.id}

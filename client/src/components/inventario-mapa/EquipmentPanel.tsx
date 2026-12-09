@@ -4,7 +4,7 @@ import type { Equipment } from "@shared/inventarioMapa";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/useMobile";
-import { equipmentIcons, equipmentColors, perifericoIcons, statusColors, statusLabels } from "./constants";
+import { corDoTipo, iconeDoTipo, perifericoIcons, statusColors, statusLabels } from "./constants";
 import { InfoField } from "./InfoField";
 
 interface EquipmentPanelProps {
@@ -18,8 +18,8 @@ interface EquipmentPanelProps {
 const PANEL_WIDTH = 340;
 
 function PanelBody({ equipment, onEdit, onDelete, onClose }: Omit<EquipmentPanelProps, "anchor">) {
-  const Icon = equipmentIcons[equipment.tipo];
-  const color = equipmentColors[equipment.tipo];
+  const Icon = iconeDoTipo(equipment.tipo);
+  const color = corDoTipo(equipment.tipo);
   const { geral, perifericos } = equipment;
   /* Equipamento salvo antes da ficha técnica não tem o bloco — daí o `?.` em tudo abaixo. */
   const ficha = equipment.ficha;

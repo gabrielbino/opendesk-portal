@@ -156,18 +156,17 @@ CREATE TABLE erp_compras_estoque (
 INSERT INTO erp_compras_estoque
   (cod_estabe, cod_produto, estoque, qtd_pedido_compra, qtd_em_transito,
    venda_m6, venda_m5, venda_m4, venda_m3, venda_m2, venda_m1, venda_mes_atual, lote, validade_lote, estoque_lote)
-SELECT e.cod_estabe, b.codigo, b.estoque,
-       IF(MOD(b.codigo + e.cod_estabe, 5) = 0, b.cx * 4, 0),
-       IF(MOD(b.codigo + e.cod_estabe, 10) = 0, b.cx * 2, 0),
+SELECT b.cod_estabe, b.codigo, b.estoque,
+       IF(MOD(b.codigo + b.cod_estabe, 5) = 0, b.cx * 4, 0),
+       IF(MOD(b.codigo + b.cod_estabe, 10) = 0, b.cx * 2, 0),
        IF(b.zerado, 0, GREATEST(0, b.m1 + MOD(b.codigo * 3, 13) - 6)),
        IF(b.zerado, 0, GREATEST(0, b.m2 + MOD(b.codigo * 11, 9) - 3)),
        IF(b.zerado, 0, GREATEST(0, b.m1 + MOD(b.codigo * 5, 11) - 5)),
        IF(b.zerado, 0, GREATEST(0, b.m2 + MOD(b.codigo * 7, 9) - 4)),
        IF(b.zerado, 0, b.m2), IF(b.zerado, 0, b.m1), IF(b.zerado, 0, b.atual),
        b.lote, b.validade, b.estoque_lote
-FROM (SELECT 1 AS cod_estabe UNION ALL SELECT 2) e
-JOIN LATERAL (
-  SELECT p.codigo,
+FROM (
+  SELECT e.cod_estabe, p.codigo,
          IF(c.qtd_caixa > 0, c.qtd_caixa, 1) AS cx,
          MOD(p.codigo - 1000, 19) = 0 AS zerado,
          IF(p.cod_estabe = e.cod_estabe, p.qtd_estoque, MOD(p.codigo * 13, 90)) AS estoque,
@@ -180,30 +179,33 @@ JOIN LATERAL (
             IF(MOD(p.codigo * 13, 90) > 0, DATE_ADD(CURDATE(), INTERVAL 120 + MOD(p.codigo * 29, 400) DAY), NULL)) AS validade,
          IF(p.cod_estabe = e.cod_estabe, p.estoque_lote,
             IF(MOD(p.codigo * 13, 90) > 0, GREATEST(1, MOD(p.codigo * 13, 90) - MOD(p.codigo, 10)), NULL)) AS estoque_lote
-  FROM erp_produtos p JOIN erp_compras_produtos c ON c.codigo = p.codigo
+  FROM (SELECT 1 AS cod_estabe UNION ALL SELECT 2) e
+  CROSS JOIN erp_produtos p
+  JOIN erp_compras_produtos c ON c.codigo = p.codigo
 ) b;
 
 INSERT INTO erp_compras_estoque
   (cod_estabe, cod_produto, estoque, qtd_pedido_compra, qtd_em_transito,
    venda_m6, venda_m5, venda_m4, venda_m3, venda_m2, venda_m1, venda_mes_atual, lote, validade_lote, estoque_lote)
-SELECT e.cod_estabe, c.codigo, b.estoque,
-       IF(MOD(c.codigo + e.cod_estabe, 4) = 0, c.qtd_caixa * 3, 0),
-       IF(MOD(c.codigo + e.cod_estabe, 8) = 0, c.qtd_caixa, 0),
-       ROUND(b.vb * (0.7 + MOD(c.codigo + 6, 5) / 10)),
-       ROUND(b.vb * (0.8 + MOD(c.codigo + 5, 5) / 10)),
-       ROUND(b.vb * (0.7 + MOD(c.codigo + 4, 6) / 10)),
-       ROUND(b.vb * (0.8 + MOD(c.codigo + 3, 5) / 10)),
-       ROUND(b.vb * (0.9 + MOD(c.codigo + 2, 4) / 10)),
-       ROUND(b.vb * (0.8 + MOD(c.codigo + 1, 5) / 10)),
-       ROUND(b.vb * (0.2 + MOD(c.codigo, 3) / 10)),
-       IF(b.estoque > 0, CONCAT('L', c.codigo, IF(e.cod_estabe = 1, 'S', 'R')), NULL),
-       IF(b.estoque > 0, DATE_ADD(CURDATE(), INTERVAL 90 + MOD(c.codigo * 37 + e.cod_estabe * 50, 600) DAY), NULL),
-       IF(b.estoque > 0, GREATEST(1, b.estoque - MOD(c.codigo, 12)), NULL)
-FROM (SELECT 1 AS cod_estabe UNION ALL SELECT 2) e
-JOIN erp_compras_produtos c ON c.codigo >= 5101
-JOIN LATERAL (
-  SELECT IF(e.cod_estabe = 1, c.venda_base, ROUND(c.venda_base * 0.7)) AS vb,
+SELECT b.cod_estabe, b.codigo, b.estoque,
+       IF(MOD(b.codigo + b.cod_estabe, 4) = 0, b.qtd_caixa * 3, 0),
+       IF(MOD(b.codigo + b.cod_estabe, 8) = 0, b.qtd_caixa, 0),
+       ROUND(b.vb * (0.7 + MOD(b.codigo + 6, 5) / 10)),
+       ROUND(b.vb * (0.8 + MOD(b.codigo + 5, 5) / 10)),
+       ROUND(b.vb * (0.7 + MOD(b.codigo + 4, 6) / 10)),
+       ROUND(b.vb * (0.8 + MOD(b.codigo + 3, 5) / 10)),
+       ROUND(b.vb * (0.9 + MOD(b.codigo + 2, 4) / 10)),
+       ROUND(b.vb * (0.8 + MOD(b.codigo + 1, 5) / 10)),
+       ROUND(b.vb * (0.2 + MOD(b.codigo, 3) / 10)),
+       IF(b.estoque > 0, CONCAT('L', b.codigo, IF(b.cod_estabe = 1, 'S', 'R')), NULL),
+       IF(b.estoque > 0, DATE_ADD(CURDATE(), INTERVAL 90 + MOD(b.codigo * 37 + b.cod_estabe * 50, 600) DAY), NULL),
+       IF(b.estoque > 0, GREATEST(1, b.estoque - MOD(b.codigo, 12)), NULL)
+FROM (
+  SELECT e.cod_estabe, c.codigo, c.qtd_caixa,
+         IF(e.cod_estabe = 1, c.venda_base, ROUND(c.venda_base * 0.7)) AS vb,
          IF(MOD(c.codigo + e.cod_estabe, 7) = 0, 0, 15 + MOD(c.codigo * (e.cod_estabe + 5), 140)) AS estoque
+  FROM (SELECT 1 AS cod_estabe UNION ALL SELECT 2) e
+  JOIN erp_compras_produtos c ON c.codigo >= 5101
 ) b;
 
 -- Lotes já vencidos (a coluna de validade fica vermelha no mapa) e um lote curto.
@@ -2941,15 +2943,17 @@ SELECT e.cod_estabe, e.codigo, e.lote, e.validade_lote, x.zona,
        CONCAT(LPAD(z.num_rua_ini + MOD(e.codigo, z.num_rua_fim - z.num_rua_ini + 1), 2, '0'), '.',
               LPAD(1 + MOD(e.codigo * 7, 40), 3, '0'), '.', LPAD(1 + MOD(e.codigo, 4), 2, '0')),
        x.qtd
-FROM erp_produtos e
-JOIN erp_relatorios_produtos p ON p.codigo = e.codigo
-JOIN LATERAL (
-  SELECT IF(p.controlado = 1, 5, 1) AS zona, LEAST(e.qtd_estoque, 120) AS qtd
+FROM (
+  SELECT e1.codigo, IF(p.controlado = 1, 5, 1) AS zona, LEAST(e1.qtd_estoque, 120) AS qtd
+  FROM erp_produtos e1 JOIN erp_relatorios_produtos p ON p.codigo = e1.codigo
+  WHERE e1.qtd_estoque > 0
   UNION ALL
-  SELECT 2, e.qtd_estoque - 120 FROM DUAL WHERE e.qtd_estoque > 120
+  SELECT e2.codigo, 2, e2.qtd_estoque - 120
+  FROM erp_produtos e2 JOIN erp_relatorios_produtos p2 ON p2.codigo = e2.codigo
+  WHERE e2.qtd_estoque > 120
 ) x
-JOIN erp_relatorios_zonas z ON z.cod_estabe = e.cod_estabe AND z.cod_zon = x.zona
-WHERE e.qtd_estoque > 0;
+JOIN erp_produtos e ON e.codigo = x.codigo
+JOIN erp_relatorios_zonas z ON z.cod_estabe = e.cod_estabe AND z.cod_zon = x.zona;
 
 -- Disponível dos produtos novos: uns só em SC, uns só no RS, uns nos dois, uns em nenhum.
 INSERT INTO erp_relatorios_lotes (cod_estabe, cod_produto, cod_lote, dat_vencim, cod_zon, loc_fis, qtd_saldo)
@@ -2977,21 +2981,22 @@ WHERE p.codigo > 2000
 -- Quarentena: ~1 em 5 produtos com estoque ganha um lote numa zona de quarentena do seu estado.
 INSERT INTO erp_relatorios_lotes (cod_estabe, cod_produto, cod_lote, dat_vencim, cod_zon, loc_fis, qtd_saldo)
 SELECT d.cod_estabe, d.cod_produto,
-       IF(q.zona = 43, CONCAT('V', d.cod_produto, 'X'), d.lote),
-       IF(q.zona = 43, DATE_SUB(CURDATE(), INTERVAL (5 + MOD(d.cod_produto, 60)) DAY), d.venc),
-       q.zona,
-       CONCAT(q.zona, '.', LPAD(1 + MOD(d.cod_produto * 3, 20), 3, '0'), '.01'),
+       IF(d.zona = 43, CONCAT('V', d.cod_produto, 'X'), d.lote),
+       IF(d.zona = 43, DATE_SUB(CURDATE(), INTERVAL (5 + MOD(d.cod_produto, 60)) DAY), d.venc),
+       d.zona,
+       CONCAT(d.zona, '.', LPAD(1 + MOD(d.cod_produto * 3, 20), 3, '0'), '.01'),
        2 + MOD(d.cod_produto * 13, 40)
 FROM (
-  SELECT cod_estabe, cod_produto, MIN(cod_lote) AS lote, MIN(dat_vencim) AS venc
-  FROM erp_relatorios_lotes
-  GROUP BY cod_estabe, cod_produto
+  SELECT g.*,
+         IF(g.cod_estabe = 1,
+            ELT(1 + MOD(g.cod_produto, 4), 42, 43, 44, 45),
+            ELT(1 + MOD(g.cod_produto, 3), 42, 43, 46)) AS zona
+  FROM (
+    SELECT cod_estabe, cod_produto, MIN(cod_lote) AS lote, MIN(dat_vencim) AS venc
+    FROM erp_relatorios_lotes
+    GROUP BY cod_estabe, cod_produto
+  ) g
 ) d
-JOIN LATERAL (
-  SELECT IF(d.cod_estabe = 1,
-            ELT(1 + MOD(d.cod_produto, 4), 42, 43, 44, 45),
-            ELT(1 + MOD(d.cod_produto, 3), 42, 43, 46)) AS zona
-) q
 WHERE MOD(d.cod_produto * 7 + d.cod_estabe, 5) = 0;
 
 -- Segundo lote em avaria para alguns, e estoque SÓ em quarentena para dois produtos zerados no seed.

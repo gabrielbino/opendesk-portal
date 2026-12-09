@@ -361,7 +361,7 @@ WITH RECURSIVE
   ),
   arq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM arq WHERE n < 3),
   linhas AS (
-    SELECT TIMESTAMP(@hoje - INTERVAL dias.d DAY) + INTERVAL agenda.minuto MINUTE + INTERVAL (arq.n - 1) * 7 SECOND AS sp,
+    SELECT CAST(@hoje - INTERVAL dias.d DAY AS DATETIME) + INTERVAL agenda.minuto MINUTE + INTERVAL (arq.n - 1) * 7 SECOND AS sp,
            agenda.usuario, agenda.pasta, agenda.prefixo, arq.n, dias.d, agenda.pula_hoje
     FROM dias CROSS JOIN agenda JOIN arq ON arq.n <= agenda.arquivos
   )
@@ -416,7 +416,7 @@ WITH RECURSIVE
   calc AS (
     SELECT DATE_FORMAT(@hoje - INTERVAL dias.d DAY, '%Y-%m-%d') AS dia,
            CONCAT(LPAD(FLOOR(slots.m / 60), 2, '0'), CHAR(58), LPAD(MOD(slots.m, 60), 2, '0')) AS hhmm,
-           TIMESTAMP(@hoje - INTERVAL dias.d DAY) + INTERVAL slots.m MINUTE + INTERVAL 3 HOUR AS capturado,
+           CAST(@hoje - INTERVAL dias.d DAY AS DATETIME) + INTERVAL slots.m MINUTE + INTERVAL 3 HOUR AS capturado,
            base.estado, base.layout,
            (0.75 + MOD(dias.d * 7 + CHAR_LENGTH(base.layout), 6) / 10)
              * LEAST(1, GREATEST(0.05, (slots.m - 450) / 600)) AS f,

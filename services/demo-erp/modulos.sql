@@ -1888,7 +1888,7 @@ lojas AS (
 ),
 base AS (
   SELECT c.cod_cliente, c.cod_estabe, k.n,
-         TIMESTAMP(CURDATE() - INTERVAL (l.desloc + k.n * l.passo) DAY)
+         CAST(CURDATE() - INTERVAL (l.desloc + k.n * l.passo) DAY AS DATETIME)
            + INTERVAL (8 + MOD(k.n * 5 + c.cod_cliente, 10)) HOUR
            + INTERVAL MOD(k.n * 17 + c.cod_cliente, 60) MINUTE AS dt
   FROM lojas l
@@ -1906,8 +1906,8 @@ FROM base;
 -- Os casos que o portal NÃO deve mostrar: cancelada nunca autorizada (série ORC, sem XML) e
 -- documento em aberto (série XXX, sem chave).
 INSERT INTO erp_portal_cliente_notas (cod_estabe, ser_nota, num_nota, cod_cliente, dat_emissao, status, tem_xml, cod_pedido) VALUES
- (1, 'ORC', 900001, 50101, TIMESTAMP(CURDATE() - INTERVAL 20 DAY) + INTERVAL 10 HOUR, 'C', 0, 0),
- (1, 'XXX', 990001, 50101, TIMESTAMP(CURDATE() - INTERVAL 9 DAY) + INTERVAL 15 HOUR, 'A', 0, 0);
+ (1, 'ORC', 900001, 50101, CAST(CURDATE() - INTERVAL 20 DAY AS DATETIME) + INTERVAL 10 HOUR, 'C', 0, 0),
+ (1, 'XXX', 990001, 50101, CAST(CURDATE() - INTERVAL 9 DAY AS DATETIME) + INTERVAL 15 HOUR, 'A', 0, 0);
 
 UPDATE erp_portal_cliente_notas SET cod_pedido = 9100000 + num_nota WHERE cod_pedido = 0;
 

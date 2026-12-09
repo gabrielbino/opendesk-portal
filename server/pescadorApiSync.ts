@@ -281,7 +281,9 @@ export async function syncPescador(
   ]);
   for (const r of pedidos?.resultados ?? []) if ("erro" in r) erros.push(`Pedidos (${r.rede}): ${r.erro}`);
   for (const r of historico?.resultados ?? []) if ("erro" in r) erros.push(`Histórico (${r.rede}): ${r.erro}`);
-  if (triagem && (pedidos || historico)) await atualizarTotaisDaMeta().catch(() => undefined);
+  /* Também quando só Pedidos/Histórico rodam (agendamento próprio): senão a meta fica com os
+     totais da carga anterior até alguém clicar em Atualizar. */
+  if (pedidos || historico) await atualizarTotaisDaMeta().catch(() => undefined);
 
   return { ok: erros.length === 0, triagem, pedidos, historico, erros };
 }

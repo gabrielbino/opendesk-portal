@@ -1,5 +1,10 @@
-# Render Blueprint — sobe portal + query-api (Docker) apontando para um MySQL externo (TiDB Cloud).
-# Passo a passo em deploy/render.md. Campos "sync: false" você preenche no painel do Render.
+# Render Blueprint — demo pública: portal + query-api + Grafana fictício (Docker), com o banco num
+# MySQL externo (TiDB Cloud). Passo a passo em deploy/render.md. Campos "sync: false" você preenche
+# no painel do Render; os "generateValue" o Render cria sozinho.
+#
+# No plano free cada serviço "dorme" após 15 min sem uso e o workspace tem 750 h/mês somadas — o
+# workflow .github/workflows/demo-keepwarm.yml mantém portal e query-api acordados só em horário
+# comercial, para caber na cota.
 services:
   - type: web
     name: opendesk-query-api
@@ -11,7 +16,7 @@ services:
       - key: QAPI_USER
         value: portal
       - key: QAPI_PASSWORD
-        value: portal-dev
+        generateValue: true          # o portal recebe o mesmo valor (ERP_API_SENHA, abaixo)
       - key: QAPI_ADMIN_USER
         value: admin
       - key: QAPI_ADMIN_PASSWORD
@@ -24,6 +29,16 @@ services:
         sync: false                  # URL do TiDB apontando para o banco demo_erp
 
   - type: web
+    name: opendesk-demo-grafana
+    runtime: docker
+    plan: free
+    dockerfilePath: ./services/demo-grafana/Dockerfile
+    dockerContext: ./services/demo-grafana
+    envVars:
+      - key: DEMO_GRAFANA_TOKEN
+        generateValue: true          # o portal recebe o mesmo valor (GRAFANA_TOKEN, abaixo)
+
+  - type: web
     name: opendesk-portal
     runtime: docker
     plan: free
@@ -32,6 +47,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DEMO_MODE
+        value: "true"                # contas demo na tela de login + conta visitante protegida
       - key: DATABASE_SSL
         value: "true"
       - key: STORAGE_DRIVER
@@ -43,14 +60,24 @@ services:
       - key: ERP_API_USER
         value: portal
       - key: ERP_API_SENHA
-        value: portal-dev
-      - key: CRON_SHARED_TOKEN
-        generateValue: true
+        fromService:
+          type: web
+          name: opendesk-query-api
+          envVarKey: QAPI_PASSWORD
+      - key: GRAFANA_TOKEN
+        fromService:
+          type: web
+          name: opendesk-demo-grafana
+          envVarKey: DEMO_GRAFANA_TOKEN
       - key: JWT_SECRET
         generateValue: true
+      - key: CRON_SHARED_TOKEN
+        sync: false                  # o MESMO valor vai no secret DEMO_CRON_TOKEN do GitHub
       - key: DATABASE_URL
         sync: false                  # URL do TiDB apontando para o banco opendesk
       - key: ERP_API_URL
-        sync: false                  # URL pública do serviço opendesk-query-api (https://…onrender.com)
+        sync: false                  # URL pública do opendesk-query-api (https://…onrender.com)
+      - key: GRAFANA_URL
+        sync: false                  # URL pública do opendesk-demo-grafana (https://…onrender.com)
       - key: PUBLIC_BASE_URL
         sync: false                  # URL pública deste serviço (portal), após criado

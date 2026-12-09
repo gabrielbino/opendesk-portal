@@ -1,58 +1,97 @@
-# Deploy grátis SEM cartão — TiDB Cloud (banco) + Render (app)
+# Demo pública grátis, sem cartão — TiDB Cloud (banco) + Render (app) + GitHub Actions (rotina)
 
-URL de demo 24/7 sem cartão de crédito. Porém: o app no Render **"dorme"** após ~15 min ocioso
-e acorda em ~30–60 s no 1º acesso (aqueça antes de uma entrevista). O banco (TiDB) fica sempre ligado.
+URL de demonstração para recrutadores, de graça e sem cartão de crédito.
 
 ```
-internet ─▶ Render: opendesk-portal (HTTPS *.onrender.com)
-                     │
+internet ─▶ Render: opendesk-portal (HTTPS *.onrender.com, DEMO_MODE=true)
                      ├─▶ Render: opendesk-query-api ─▶ TiDB: demo_erp
+                     ├─▶ Render: opendesk-demo-grafana (Grafana fictício do Monitoramento)
                      └────────────────────────────────▶ TiDB: opendesk
+GitHub Actions: demo-reset (03:00, recarrega a base) · demo-keepwarm (horário comercial)
 ```
 
-## Fase A — Banco (TiDB Cloud Serverless)
-1. Crie conta em **tidbcloud.com** (login com GitHub/Google, **sem cartão**).
-2. **Create Cluster → Serverless** (tier grátis). Escolha uma região.
-3. Em **Connect**, gere/anote a **senha** e copie a **connection string** (host `…tidbcloud.com`, porta `4000`, usuário, senha). O TiDB exige TLS — nosso código já liga sozinho para hosts `tidbcloud.com`.
-4. **Popular o banco** (da sua máquina, na pasta do projeto). A senha fica só no seu terminal:
-   ```bash
-   DATABASE_URL="mysql://USUARIO:SENHA@HOST:4000/test" node scripts/bootstrap-remote.mjs
-   ```
-   Isso cria `opendesk` (108 tabelas + admin) e `demo_erp` (dados + queries). Ao final imprime a contagem.
+**O que esperar do plano free:** cada serviço do Render "dorme" após ~15 min sem acesso e acorda em
+30–60 s. O workflow `demo-keepwarm` deixa portal e query-api acordados de segunda a sexta, 08h–20h
+(Brasília) — fora disso o 1º acesso é lento. O banco (TiDB) fica sempre ligado.
 
-> Guarde duas URLs (trocando só o nome do banco no fim):
-> `…@HOST:4000/opendesk`  e  `…@HOST:4000/demo_erp`.
+**Quem visita:** a tela de login mostra a conta **Visitante (somente leitura)** com botão de entrar
+(`demo@opendesk.local` / `demo123`) e, em `/cliente`, a conta do Portal do Cliente
+(`cliente@opendesk.local` / `cliente123`). Essas contas não conseguem trocar senha, nome nem foto, e a
+base inteira volta ao estado inicial todo dia às 03:00.
+
+---
+
+## Fase A — Banco (TiDB Cloud)
+1. Crie conta em **tidbcloud.com** (login com GitHub ou Google, **sem cartão**).
+2. Crie um cluster do plano gratuito (Starter/Serverless) numa região próxima.
+3. Em **Connect**, gere a **senha** e copie a connection string (host `…tidbcloud.com`, porta `4000`).
+   O TLS é exigido e o código liga sozinho para hosts `tidbcloud.com`.
+4. **Popular o banco** — da sua máquina, na pasta do projeto (com `pnpm install` já feito). A senha
+   fica só no seu terminal. Escolha uma senha forte para o admin:
+   ```bash
+   DATABASE_URL="mysql://USUARIO:SENHA@HOST:4000/test" ADMIN_PASSWORD="uma-senha-forte" \
+     node scripts/bootstrap-remote.mjs
+   ```
+   Cria `opendesk` (149 tabelas + pessoas, chamados, projetos, inventário…) e `demo_erp` (ERP
+   sintético + 42 consultas nomeadas) e imprime a contagem no fim.
+
+> Guarde três URLs, trocando só o banco no fim: `…@HOST:4000/opendesk`, `…@HOST:4000/demo_erp` e
+> `…@HOST:4000/test` (esta última é a do reset diário).
 
 ## Fase B — App (Render)
-1. Crie conta em **render.com** (login com GitHub, **sem cartão** para o plano free).
-2. **New → Blueprint** → conecte o repositório `opendesk-portal`. O Render lê o `render.yaml` e propõe
-   **2 serviços**: `opendesk-query-api` e `opendesk-portal`.
-3. Preencha as variáveis marcadas (as demais o Render já traz do blueprint):
+1. Crie conta em **render.com** (login com GitHub, **sem cartão** no plano free).
+2. **New → Blueprint** → conecte o repositório `opendesk-portal` e escolha a branch que tem este
+   arquivo. O Render lê o `render.yaml` e propõe **3 serviços**: `opendesk-query-api`,
+   `opendesk-demo-grafana` e `opendesk-portal`.
+3. Gere um token para os jobs agendados (guarde — ele vai no Render e no GitHub):
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
+   ```
+4. Preencha as variáveis marcadas (as senhas internas o Render gera sozinho):
 
    | Serviço | Variável | Valor |
    |---|---|---|
    | query-api | `TARGET_DB_URL` | `mysql://USUARIO:SENHA@HOST:4000/demo_erp` |
    | portal | `DATABASE_URL` | `mysql://USUARIO:SENHA@HOST:4000/opendesk` |
-   | portal | `ERP_API_URL` | a URL pública do `opendesk-query-api` (ex.: `https://opendesk-query-api.onrender.com`) |
-   | portal | `PUBLIC_BASE_URL` | a URL pública do `opendesk-portal` (ex.: `https://opendesk-portal.onrender.com`) |
+   | portal | `CRON_SHARED_TOKEN` | o token do passo 3 |
+   | portal | `ERP_API_URL` | URL pública do `opendesk-query-api` (ex.: `https://opendesk-query-api.onrender.com`) |
+   | portal | `GRAFANA_URL` | URL pública do `opendesk-demo-grafana` |
+   | portal | `PUBLIC_BASE_URL` | URL pública do `opendesk-portal` |
 
-   > Dica: crie/apply primeiro, veja as URLs que o Render deu a cada serviço, e cole `ERP_API_URL`/`PUBLIC_BASE_URL`; se mudar algo, é só **Manual Deploy** de novo.
-4. **Apply** → o Render builda as duas imagens Docker e sobe. Acompanhe os logs.
+   > As URLs públicas só existem depois de criar os serviços: aplique, copie-as do painel, preencha e
+   > faça **Manual Deploy** do portal.
+5. **Apply** → o Render builda as três imagens e sobe. Acompanhe os logs do portal.
 
-## Fase C — Ajustes finais
-1. Abra a URL do portal → login `admin@opendesk.local` / `admin123` → **troque a senha** (Administração → Usuários).
-2. **Popular os painéis de sync** (uma vez): use o `CRON_SHARED_TOKEN` que o Render gerou (veja no painel do portal) e chame:
-   ```bash
-   for j in rupturas-sync superestocados-produtos-sync superestocados-vendas-sync validades-curtas-sync pescador-sync; do
-     curl -s -X POST "https://SEU-PORTAL.onrender.com/api/scheduled/$j" \
-       -H "Authorization: Bearer O_TOKEN" -H "Content-Type: application/json"; echo; done
-   ```
-   (Indicadores e Associativismo já funcionam sem isso.)
+## Fase C — Rotina (GitHub Actions)
+1. No GitHub: **Settings → Secrets and variables → Actions → New repository secret**:
+
+   | Secret | Valor |
+   |---|---|
+   | `DEMO_DATABASE_URL` | `mysql://USUARIO:SENHA@HOST:4000/test` |
+   | `DEMO_ADMIN_PASSWORD` | a mesma senha forte do admin da Fase A |
+   | `DEMO_PORTAL_URL` | URL pública do portal (sem barra no fim) |
+   | `DEMO_QUERY_API_URL` | URL pública da query-api (sem barra no fim) |
+   | `DEMO_CRON_TOKEN` | o token do passo B.3 |
+2. **Actions → demo-reset → Run workflow** uma vez: recarrega a base e dispara os syncs (Rupturas,
+   Superestocados, Validades, Pescador, Indicadores, Layouts, Monitoramento). Daí em diante ele roda
+   sozinho às 03:00.
+3. ⚠️ O GitHub **desliga workflows agendados** de repositório público depois de 60 dias sem commits.
+   Se a demo parar de se renovar, reative em **Actions** (ou faça qualquer commit).
+
+## Fase D — Conferir
+- Portal: abrir a URL → cartão "Demonstração com dados fictícios" → **Entrar**. Navegar por Suporte
+  (Indicadores), Gestão de Negócios (Formação de Preço, Pescador, Mapa de Compras), Indicadores e
+  Relatórios.
+- Portal do Cliente: `/cliente` → **Entrar** → títulos, boleto em PDF, notas, DANFE e XML.
+- Admin (`admin@opendesk.local` + a senha forte): Administração → Monitoramento mostra o Grafana
+  fictício.
 
 ## Solução de problemas
 | Sintoma | Causa provável |
 |---|---|
-| query-api "failed" no boot | `TARGET_DB_URL` errada ou sem TLS — confira host/senha; o TiDB liga TLS sozinho pelo host `tidbcloud.com`. |
-| Painéis vazios | Faltou rodar o bootstrap (Fase A.4) ou os syncs (Fase C.2). |
-| Portal lento no 1º acesso | Cold start do Render (normal no free) — aguarde ~1 min. |
-| Erro de SQL no bootstrap | Alguma incompatibilidade TiDB — me mostre a mensagem que eu ajusto. |
+| query-api "failed" no boot | `TARGET_DB_URL` errada — confira host, senha e o banco `demo_erp` no fim. |
+| Login entra e volta para a tela | `JWT_SECRET`/`VITE_APP_ID` ausentes (o blueprint define os dois) ou `PUBLIC_BASE_URL` errada. |
+| Painéis vazios | O `demo-reset` ainda não rodou — dispare à mão (Fase C.2). |
+| Monitoramento "não configurado" | `GRAFANA_URL` vazia no portal ou o serviço do Grafana fictício dormindo (abra a tela de novo). |
+| `demo-reset` falha no bootstrap | Veja o passo no log do Actions: mensagem do TiDB = incompatibilidade de SQL (me mostre). |
+| Portal lento no 1º acesso | Cold start do plano free (fora do horário do keep-warm). |

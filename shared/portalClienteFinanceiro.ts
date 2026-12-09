@@ -164,7 +164,7 @@ export function linhaDigitavel(codBarra: string | null | undefined): string | nu
 /** Banco do boleto pelos 3 primeiros dígitos do código de barras. */
 export function bancoDoBoleto(codBarra: string | null): string | null {
   if (!codBarra) return null;
-  const NOMES: Record<string, string> = { "001": "Banco do Brasil", "748": "Sicredi" };
+  const NOMES: Record<string, string> = { "001": "Banco do Brasil", "341": "Itaú", "748": "Sicredi" };
   return NOMES[codBarra.slice(0, 3)] ?? `Banco ${codBarra.slice(0, 3)}`;
 }
 

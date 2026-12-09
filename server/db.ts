@@ -96,6 +96,8 @@ export async function createUser(user: {
       role: user.role || 'user',
       departmentId: user.departmentId,
       groupId: user.grupo?.id,
+      // A cópia-na-atribuição descrita acima: sem esta linha o usuário nascia com o grupo e sem acesso.
+      ...(user.grupo ? { permissions: user.grupo.permissions } : {}),
     });
     
     const insertId = result[0].insertId;

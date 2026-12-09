@@ -44,35 +44,35 @@ describe("Campaign Status Helpers", () => {
     it("returns 'vencida' when date is in the past", () => {
       const pastDate = new Date();
       pastDate.setDate(pastDate.getDate() - 5);
-      const dateStr = pastDate.toISOString().split("T")[0];
+      const dateStr = pastDate.toLocaleDateString("sv-SE");
       expect(getCampanhaStatus(dateStr)).toBe("vencida");
     });
 
     it("returns 'urgente' when date is within 3 days", () => {
       const nearDate = new Date();
       nearDate.setDate(nearDate.getDate() + 2);
-      const dateStr = nearDate.toISOString().split("T")[0];
+      const dateStr = nearDate.toLocaleDateString("sv-SE");
       expect(getCampanhaStatus(dateStr)).toBe("urgente");
     });
 
     it("returns 'urgente' when date is exactly 3 days away", () => {
       const nearDate = new Date();
       nearDate.setDate(nearDate.getDate() + 3);
-      const dateStr = nearDate.toISOString().split("T")[0];
+      const dateStr = nearDate.toLocaleDateString("sv-SE");
       expect(getCampanhaStatus(dateStr)).toBe("urgente");
     });
 
     it("returns 'ativa' when date is more than 3 days away", () => {
       const futureDate = new Date();
       futureDate.setDate(futureDate.getDate() + 10);
-      const dateStr = futureDate.toISOString().split("T")[0];
+      const dateStr = futureDate.toLocaleDateString("sv-SE");
       expect(getCampanhaStatus(dateStr)).toBe("ativa");
     });
 
     it("returns 'vencida' when date is yesterday", () => {
       const yesterday = new Date();
       yesterday.setDate(yesterday.getDate() - 1);
-      const dateStr = yesterday.toISOString().split("T")[0];
+      const dateStr = yesterday.toLocaleDateString("sv-SE");
       expect(getCampanhaStatus(dateStr)).toBe("vencida");
     });
   });
@@ -89,7 +89,7 @@ describe("Campaign Status Helpers", () => {
     it("returns negative number for past dates", () => {
       const pastDate = new Date();
       pastDate.setDate(pastDate.getDate() - 5);
-      const dateStr = pastDate.toISOString().split("T")[0];
+      const dateStr = pastDate.toLocaleDateString("sv-SE");
       const result = getCampanhaRemainingDays(dateStr);
       expect(result).not.toBeNull();
       expect(result!).toBeLessThan(0);
@@ -98,7 +98,7 @@ describe("Campaign Status Helpers", () => {
     it("returns positive number for future dates", () => {
       const futureDate = new Date();
       futureDate.setDate(futureDate.getDate() + 10);
-      const dateStr = futureDate.toISOString().split("T")[0];
+      const dateStr = futureDate.toLocaleDateString("sv-SE");
       const result = getCampanhaRemainingDays(dateStr);
       expect(result).not.toBeNull();
       expect(result!).toBeGreaterThan(0);
@@ -107,7 +107,7 @@ describe("Campaign Status Helpers", () => {
     it("returns correct number of days", () => {
       const futureDate = new Date();
       futureDate.setDate(futureDate.getDate() + 7);
-      const dateStr = futureDate.toISOString().split("T")[0];
+      const dateStr = futureDate.toLocaleDateString("sv-SE");
       const result = getCampanhaRemainingDays(dateStr);
       expect(result).toBe(7);
     });
@@ -130,7 +130,7 @@ describe("Campaign Business Logic", () => {
   it("campaign ending in 4 days should be 'ativa'", () => {
     const futureDate = new Date();
     futureDate.setDate(futureDate.getDate() + 4);
-    const dateStr = futureDate.toISOString().split("T")[0];
+    const dateStr = futureDate.toLocaleDateString("sv-SE");
     expect(getCampanhaStatus(dateStr)).toBe("ativa");
   });
 

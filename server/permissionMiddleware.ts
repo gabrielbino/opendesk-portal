@@ -56,6 +56,7 @@ function getModuleLabel(module: Module): string {
     desenvolvimento: 'Desenvolvimento',
     almoxarifado: 'Almoxarifado',
     gestao_negocios: 'Gestão de Negócios',
+    visao_dono: 'Gestão de Negócios — Visão do Dono',
     comercial: 'Comercial',
     comercial_associativismo: 'Comercial — Associativismo',
     comercial_pedidos_cortados: 'Comercial — Pedidos Cortados',

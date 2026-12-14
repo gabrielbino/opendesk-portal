@@ -1,8 +1,17 @@
-import { Building2, FileSignature, Briefcase, Fish, Tv, Users, Boxes, Calculator, ShoppingCart, Tags } from 'lucide-react';
+import { Building2, FileSignature, Briefcase, Fish, Tv, Users, Boxes, Calculator, ShoppingCart, Tags, Gauge } from 'lucide-react';
 import ModuleHub from '@/components/templates/ModuleHub';
 import type { SubmoduleConfig } from '@/components/templates/ModuleHub';
 
 const submodules: SubmoduleConfig[] = [
+  {
+    id: 'visao-do-dono',
+    permissionKey: 'VISAO_DONO',
+    name: 'Visão do Dono',
+    description: 'Quanto dinheiro está parado ou em risco hoje, e o que fazer primeiro',
+    icon: <Gauge size={24} />,
+    path: '/visao-do-dono',
+    color: 'from-emerald-600 to-emerald-700',
+  },
   {
     id: 'estoque',
     // Sub-hub (Superestocados + Rupturas + Validades Curtas): visibilidade derivada da PERMISSION_TREE.

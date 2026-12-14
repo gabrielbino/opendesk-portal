@@ -27,6 +27,8 @@ export const MODULES = {
   DESENVOLVIMENTO: 'desenvolvimento',
   ALMOXARIFADO: 'almoxarifado',
   GESTAO_NEGOCIOS: 'gestao_negocios',
+  /** Visão do Dono: quanto dinheiro está parado/em risco somando os painéis de estoque e pedidos. */
+  VISAO_DONO: 'visao_dono',
   COMERCIAL: 'comercial',
   COMERCIAL_ASSOCIATIVISMO: 'comercial_associativismo',
   /** Pedidos com corte de um cliente (busca por CNPJ). `Ler` basta para buscar e exportar. */
@@ -340,6 +342,7 @@ export const PERMISSION_TREE: PermissionNode[] = [
   {
     label: 'Gestão de Negócios',
     children: [
+      { module: MODULES.VISAO_DONO, label: 'Visão do Dono' },
       {
         label: 'Comercial',
         children: [

@@ -132,6 +132,7 @@ import { superestocadosRouter } from "./routers/superestocados";
 import { superestocadosAIRouter } from "./routers/superestocadosAI";
 import { rupturasRouter } from "./routers/rupturas";
 import { validadesCurtasRouter } from "./routers/validadesCurtas";
+import { visaoDonoRouter } from "./routers/visaoDono";
 import { monitorRouter } from "./routers/monitor";
 import { compradoresRouter } from "./routers/compradores";
 import { indicadoresRouter } from "./routers/indicadores";
@@ -181,6 +182,7 @@ export const appRouter = router({
   superestocadosAI: superestocadosAIRouter,
   rupturas: rupturasRouter,
   validadesCurtas: validadesCurtasRouter,
+  visaoDono: visaoDonoRouter,
   monitor: monitorRouter,
   compradores: compradoresRouter,
   indicadores: indicadoresRouter,

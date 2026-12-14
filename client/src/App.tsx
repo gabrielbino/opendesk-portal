@@ -45,6 +45,7 @@ import RupturasPainelTV from "./pages/RupturasPainelTV";
 import GestaoNegocios from "./pages/GestaoNegocios";
 import EstoqueHub from "./pages/EstoqueHub";
 import ValidadesCurtasDashboard from "./pages/ValidadesCurtasDashboard";
+import VisaoDono from "./pages/VisaoDono";
 import Indicadores from "./pages/Indicadores";
 import Relatorios from "./pages/Relatorios";
 import InfraestruturaMonitoramento from "./pages/InfraestruturaMonitoramento";
@@ -245,6 +246,10 @@ function FornecedoresClassificacaoPage() {
 
 function RupturasPage() {
   return <PermissionGuard module={MODULES.RUPTURAS}><RupturasDashboard /></PermissionGuard>;
+}
+
+function VisaoDonoPage() {
+  return <PermissionGuard module={MODULES.VISAO_DONO}><VisaoDono /></PermissionGuard>;
 }
 
 function ValidadesCurtasPage() {
@@ -545,6 +550,9 @@ function Router() {
       </Route>
 
       {/* Validades Curtas (submódulo de Gestão de Negócios) - itens com vencimento próximo */}
+      <Route path="/visao-do-dono">
+        <ProtectedRoute component={VisaoDonoPage} />
+      </Route>
       <Route path="/validades-curtas">
         <ProtectedRoute component={ValidadesCurtasPage} />
       </Route>

@@ -224,7 +224,6 @@ export default function ComercialPedidosCortados() {
         />
         <RegrasPedidosCortadosModal open={regras} onOpenChange={setRegras} />
         {podeMonitorar && <MonitoramentoModal open={monitoramento} onOpenChange={setMonitoramento} />}
-oPMjhk@32N&0=
         <BuscaCliente
           key={busca?.cnpj ?? ""}
           inicial={{

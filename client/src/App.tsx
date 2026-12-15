@@ -9,6 +9,7 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import { useAuth } from "@/_core/hooks/useAuth";
 import Login from "./pages/Login";
 import RedefinirSenha from "./pages/RedefinirSenha";
+import DemoEntrada from "./pages/DemoEntrada";
 import { ROTA_REDEFINIR } from "@shared/recuperacaoSenha";
 import Dashboard from "./pages/Dashboard";
 import PortalDashboard from "./pages/PortalDashboard";
@@ -386,6 +387,8 @@ function Router() {
       {/* Onde o link do e-mail de recuperação cai. PÚBLICA de propósito: quem esqueceu a senha não
           tem sessão, e exigir login aqui seria cobrar justamente o que ela não consegue fazer. */}
       <Route path={ROTA_REDEFINIR} component={RedefinirSenha} />
+      {/* Entrada da demonstração para prospects: o link das abordagens comerciais. PÚBLICA. */}
+      <Route path="/demo" component={DemoEntrada} />
       
       {/* Main Portal Hub */}
       <Route path="/dashboard">

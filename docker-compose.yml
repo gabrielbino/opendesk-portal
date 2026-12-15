@@ -15,7 +15,7 @@ services:
       MYSQL_DATABASE: opendesk        # init roda com este banco como padrão
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_bin --default-time-zone=+00:00
     ports:
-      - "127.0.0.1:3306:3306"   # só localhost (dev/host); nunca exposto na internet
+      - "127.0.0.1:${DB_HOST_PORT:-3306}:3306"   # só localhost; DB_HOST_PORT=3307 se já houver um MySQL local (dev/host); nunca exposto na internet
     volumes:
       - opendesk_mysql_data:/var/lib/mysql
       # Bootstrap AUTOMÁTICO (só roda quando o volume está vazio — clone novo):

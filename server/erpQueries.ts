@@ -1568,6 +1568,19 @@ export async function fetchPedidosCortados(params: { cnpj: string; dataIni: DiaI
 }
 
 /**
+ * Itens CORTADOS de todos os clientes no período (chave `pedidos_cortados_periodo`) — a 1043 sem o
+ * filtro de CNPJ e só com itens não aprovados. Fonte do detalhamento por motivo em Pedidos por
+ * Layout; por isso volta só o que teve corte (o volume fica pequeno mesmo em 30 dias).
+ */
+export async function fetchItensCortadosPeriodo(params: { dataIni: DiaIso; dataFim: DiaIso }): Promise<ItemPedido[]> {
+  const dados = await executarQuery("pedidos_cortados_periodo", {
+    data_ini: formatarDataBr(params.dataIni),
+    data_fim: formatarDataBr(params.dataFim),
+  });
+  return lerItensPedidosCortados(dados, "");
+}
+
+/**
  * Pedidos com corte de TODOS os clientes nas políticas pedidas (chave
  * `pedidos_cortados_politica`) — a fonte do monitoramento por política. É a 1043 com o filtro de
  * CNPJ trocado por `idPolCom` (ids, "88371, 88372" — o mesmo parâmetro e o mesmo

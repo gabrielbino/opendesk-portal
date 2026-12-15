@@ -15,6 +15,7 @@ import {
   type QtdPedidoDiaRow,
 } from "../erpQueries";
 import { getCurvaDoDia, getHistoricoLayout } from "../indicadoresHistorico";
+import { carregarCortesDoLayout } from "../cortesLayout";
 /* Namespace: os nomes `listarAvisos`/`salvarAviso`/`excluirAviso` já vêm dos Layouts Integração. */
 import * as avisoRecebimento from "../avisoRecebimentoPedidos";
 import { carregarLayoutsIntegracao } from "../layoutsIntegracaoFontes";
@@ -213,6 +214,21 @@ export const indicadoresRouter = router({
   getPedidosPorLayout: protectedProcedure
     .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.READ))
     .query((): Promise<PedidosPorLayoutResult> => carregarPedidosLayout()),
+
+  /**
+   * Camadas 2 e 3 do ranking: motivos do corte de UM layout, e os pedidos/itens por trás de cada
+   * motivo. Só é chamada quando alguém clica em "Ver motivos do corte" (não pesa na tela).
+   */
+  getCortesDoLayout: protectedProcedure
+    .use(requirePermission(MODULES.INDICADORES_PEDIDOS_LAYOUT, ACTIONS.READ))
+    .input(
+      z.object({
+        layout: z.string().min(1).max(80),
+        regiao: z.enum(["SC", "RS", "UNIFICADO"]),
+        periodo: z.enum(["hoje", "7d", "30d"]).default("hoje"),
+      }),
+    )
+    .query(({ input }) => carregarCortesDoLayout(input)),
 
   /**
    * Histórico (últimos 14 dias, "mesmo horário do dia") para deltas vs. período anterior + sparkline.

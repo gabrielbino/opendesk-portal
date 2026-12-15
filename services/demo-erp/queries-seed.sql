@@ -92,6 +92,50 @@ WHERE c.dia BETWEEN STR_TO_DATE(:data_ini, ''%d/%m/%Y'') AND STR_TO_DATE(:data_f
   )
   AND pe.cnpj = :cnpj
 ORDER BY c.dia, pe.cnpj, pe.codigo_pedido_cliente, pe.numero_desdobramento, i.seq'),
+('pedidos_cortados_periodo', 'Itens CORTADOS de todos os clientes no período (mesmas colunas da pedidos_cortados, sem filtro de CNPJ e só itens com corte). Parâmetros: data_ini, data_fim (dd/mm/aaaa). Fonte do detalhamento por motivo em Pedidos por Layout. No demo, o layout ALFA sai como REDE ALFA para casar com o resumo (qtd_pedido_cortado_layout).', 'SELECT
+  DATE_FORMAT(c.dia, ''%Y-%m-%d'') AS DATA_PEDIDO,
+  CASE p.cod_estabe WHEN 1 THEN ''SC'' WHEN 2 THEN ''RS'' ELSE ''OUTRO'' END AS ESTADO,
+  pe.cnpj AS CNPJ_CLIENTE,
+  cl.razao_social AS RAZAO_SOCIAL,
+  cl.grupo_cliente AS GRUPO_CLIENTE,
+  pe.origem AS ORIGEM,
+  CASE pe.layout WHEN ''ALFA'' THEN ''REDE ALFA'' ELSE pe.layout END AS `LAYOUT`,
+  pe.codigo_pedido_cliente AS CODIGO_PEDIDO_CLIENTE,
+  pe.numero_desdobramento AS NUMERO_DESDOBRAMENTO,
+  pe.numero_pedido_venda AS NUMERO_PEDIDO_VENDA,
+  pe.motivo_rejeicao_pedido AS MOTIVO_REJEICAO_PEDIDO,
+  i.cod_produto AS COD_PRODUTO,
+  CONCAT(''789'', LPAD(p.codigo, 10, ''0'')) AS EAN,
+  p.nome AS DESCRICAO,
+  p.fabricante AS FABRICANTE,
+  i.id_polcom AS ID_POLCOM,
+  COALESCE(pol.cod_polcom, '''') AS POLITICA,
+  i.qtd_solicitada AS QTD_SOLICITADA,
+  i.qtd_atendida AS QTD_ATENDIDA,
+  i.qtd_solicitada - i.qtd_atendida AS QTD_CORTADA,
+  i.status_atendimento AS STATUS_ATENDIMENTO,
+  i.motivo_rejeicao_item AS MOTIVO_REJEICAO_ITEM,
+  ROUND(i.preco_bruto * (1 - i.desconto_perc / 100), 2) AS PRECO_UNITARIO,
+  i.desconto_perc AS DESCONTO_PERC,
+  ROUND(i.qtd_solicitada * ROUND(i.preco_bruto * (1 - i.desconto_perc / 100), 2), 2) AS VALOR_SOLICITADO,
+  ROUND(i.qtd_atendida * ROUND(i.preco_bruto * (1 - i.desconto_perc / 100), 2), 2) AS VALOR_ATENDIDO,
+  CASE WHEN i.qtd_faturada > 0 THEN pe.numero_nota END AS NUMERO_NOTA,
+  i.qtd_faturada AS QTD_FATURADA
+FROM erp_pescador_cortados_pedidos pe
+JOIN erp_pescador_cortados_calendario c ON c.du = pe.du
+JOIN erp_pescador_cortados_clientes cl ON cl.cnpj = pe.cnpj
+JOIN erp_pescador_cortados_pedido_itens i ON i.pedido_id = pe.id
+JOIN erp_produtos p ON p.codigo = i.cod_produto
+LEFT JOIN erp_pescador_cortados_politicas pol ON pol.id_polcom = i.id_polcom
+WHERE c.dia BETWEEN STR_TO_DATE(:data_ini, ''%d/%m/%Y'') AND STR_TO_DATE(:data_fim, ''%d/%m/%Y'')
+  AND EXISTS (
+    SELECT 1 FROM erp_pescador_cortados_pedidos pe2
+    JOIN erp_pescador_cortados_pedido_itens i2 ON i2.pedido_id = pe2.id
+    WHERE pe2.origem = pe.origem AND pe2.cnpj = pe.cnpj AND pe2.codigo_pedido_cliente = pe.codigo_pedido_cliente
+      AND i2.status_atendimento <> ''APROVADO''
+  )
+  AND i.status_atendimento <> ''APROVADO''
+ORDER BY c.dia, pe.cnpj, pe.codigo_pedido_cliente, pe.numero_desdobramento, i.seq'),
 ('pedidos_cortados_politica', 'Comercial - pedidos com corte de todos os clientes nas políticas pedidas (monitoramento). Parâmetros: idPolCom (lista), data_ini, data_fim (dd/mm/aaaa). Traz ID_POLCOM_PEDIDO.', 'SELECT
   DATE_FORMAT(c.dia, ''%Y-%m-%d'') AS DATA_PEDIDO,
   CASE p.cod_estabe WHEN 1 THEN ''SC'' WHEN 2 THEN ''RS'' ELSE ''OUTRO'' END AS ESTADO,

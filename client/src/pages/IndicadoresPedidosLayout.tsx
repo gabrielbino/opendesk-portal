@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { contar } from "@/lib/plural";
 import { ACTIONS, MODULES, hasPermission } from "@shared/permissions";
@@ -33,6 +33,7 @@ import SegmentedTabs from "@/components/SegmentedTabs";
 import PanelHeader from "@/components/PanelHeader";
 import FreshnessStamp from "@/components/FreshnessStamp";
 import Donut from "@/components/Donut";
+import CortesDoLayout from "@/components/indicadores/CortesDoLayout";
 import { variacaoPct, type PontoHistorico } from "@shared/indicadoresHistorico";
 
 type RegionView = "SC" | "RS" | "UNIFICADO";
@@ -148,7 +149,14 @@ export default function IndicadoresPedidosLayout() {
   const [, setLocation] = useLocation();
   const [activeRegion, setActiveRegion] = useState<RegionView>("UNIFICADO");
   const [ordenacao, setOrdenacao] = useState<Ordenacao>("valor");
-  const [selectedLayout, setSelectedLayout] = useState<string | null>(null);
+  // `?layout=X&motivos=1` (ex.: vindo da Visão do Dono) já abre a linha com os motivos do corte.
+  const search = useSearch();
+  const layoutDaUrl = new URLSearchParams(search).get("layout");
+  const [selectedLayout, setSelectedLayout] = useState<string | null>(layoutDaUrl);
+  const [motivosDe, setMotivosDe] = useState<string | null>(
+    layoutDaUrl && new URLSearchParams(search).get("motivos") === "1" ? layoutDaUrl : null,
+  );
+  const utilsCortes = trpc.useUtils();
   const [focoCritico, setFocoCritico] = useState(false);
   const [mostrarTodos, setMostrarTodos] = useState(false);
   const [configAlertaOpen, setConfigAlertaOpen] = useState(false);
@@ -257,8 +265,12 @@ export default function IndicadoresPedidosLayout() {
   const listaVisivel = useMemo(() => {
     let arr = dados.ordenadas;
     if (focoCritico) arr = arr.filter((l) => l.corteValor >= CORTE_ALTO);
-    return mostrarTodos ? arr : arr.slice(0, 5);
-  }, [dados.ordenadas, focoCritico, mostrarTodos]);
+    if (mostrarTodos) return arr;
+    const top = arr.slice(0, 5);
+    // A linha selecionada (ex.: aberta por link) aparece mesmo fora do top 5.
+    const sel = selectedLayout ? arr.find((l) => l.layout === selectedLayout) : undefined;
+    return sel && !top.includes(sel) ? [...top, sel] : top;
+  }, [dados.ordenadas, focoCritico, mostrarTodos, selectedLayout]);
   const totalLayouts = focoCritico ? dados.criticos.length : dados.ordenadas.length;
 
   // Distribuição geral POR VALOR (ênfase no valor); a quantidade fica como contexto no centro.
@@ -646,6 +658,7 @@ export default function IndicadoresPedidosLayout() {
                             {/* Foco no layout: detalhe inline (mantém a linha, as colunas e o cilindro). */}
                             {sel && (
                               <div className="border-t border-indigo-200/60 bg-indigo-50/40 px-3 py-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/20">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
                                 <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
                                   <div>
                                     <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">
@@ -673,8 +686,26 @@ export default function IndicadoresPedidosLayout() {
                                     </span>
                                   </div>
                                 </div>
+                                {l.qtdCortados > 0 && (
+                                  <button
+                                    type="button"
+                                    onMouseEnter={() =>
+                                      utilsCortes.indicadores.getCortesDoLayout.prefetch(
+                                        { layout: l.layout, regiao: activeRegion, periodo: "hoje" },
+                                        { staleTime: 60_000 },
+                                      )
+                                    }
+                                    onClick={() => setMotivosDe((cur) => (cur === l.layout ? null : l.layout))}
+                                    aria-expanded={motivosDe === l.layout}
+                                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-white px-3 py-1 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 dark:border-rose-900 dark:bg-transparent dark:text-rose-300 dark:hover:bg-rose-950/40"
+                                  >
+                                    {motivosDe === l.layout ? "Ocultar motivos do corte" : "Ver motivos do corte"}
+                                  </button>
+                                )}
+                                </div>
                               </div>
                             )}
+                            {sel && motivosDe === l.layout && <CortesDoLayout layout={l.layout} regiao={activeRegion} />}
                           </div>
                         );
                       })}

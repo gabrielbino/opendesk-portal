@@ -118,7 +118,7 @@ export const visaoDonoRouter = router({
             titulo: `Revisar cortes da rede ${pior.layout}`,
             detalhe: `${pior.qtdCortados} pedidos cortados hoje (${brl(pior.valorCortados)})`,
             valor: pior.valorCortados,
-            path: "/indicadores/pedidos-layout",
+            path: `/indicadores/pedidos-layout?layout=${encodeURIComponent(pior.layout)}&motivos=1`,
           });
       }
 
